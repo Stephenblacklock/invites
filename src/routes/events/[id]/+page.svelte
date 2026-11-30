@@ -312,7 +312,7 @@
 		{/if}
 		{#if err('share')}<p class="error" role="alert">{err('share')}</p>{/if}
 		{#if data.share.joined || data.share.passes}
-			<p class="small muted">{data.share.joined} joined through your link{data.share.passes ? `, ${data.share.passes} passed` : ''}{data.share.left ? `, ${data.share.left} places left` : ''}.</p>
+			<p class="small muted">{data.share.joined} joined through your link{data.share.passes ? `, ${data.share.passes} passed${data.share.more_yes ? ` (${data.share.more_yes} keen to see more)` : ''}` : ''}{data.share.left ? `, ${data.share.left} places left` : ''}.</p>
 		{/if}
 		{#if data.share.active}
 			<form method="POST" action="?/unshare" use:enhance><button class="btn ghost small">Switch my link off</button></form>

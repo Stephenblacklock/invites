@@ -1,6 +1,6 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { setSessionCookie } from '#lib/server/auth.js';
-import { findPersonByName, getEvent, recordSharePass, redeemShare, shareView, todayISO } from '#lib/server/db.js';
+import { findPersonByName, getEvent, recordShareMore, recordSharePass, redeemShare, shareView, todayISO } from '#lib/server/db.js';
 
 /** Only what a stranger holding a share link should see: no names, no chat link, no ticket bookings. */
 function preview(ev) {
@@ -20,7 +20,7 @@ export function load({ params, url, locals }) {
 	if (!ev) return { mode: 'dead' };
 	const step = url.searchParams.get('step');
 	return {
-		mode: ev.locked ? 'locked' : step === 'yes' ? 'signup' : step === 'join' ? 'signup' : step === 'passed' ? 'passed' : 'card',
+		mode: ev.locked ? 'locked' : step === 'yes' ? 'signup' : step === 'join' ? 'signup' : step === 'passed' ? 'passed' : step === 'bye' ? 'bye' : 'card',
 		keen: step === 'yes',
 		sharer: view.sharer,
 		full: view.full,
@@ -36,6 +36,16 @@ export const actions = {
 		if (!view) return fail(404, { error: 'This link has been switched off.' });
 		recordSharePass(view.id);
 		redirect(303, `/s/${params.token}?step=passed`);
+	},
+	// "are you interested in other events?" after passing: noted either way
+	more: ({ params, request }) => {
+		const view = shareView(params.token);
+		if (!view) return fail(404, { error: 'This link has been switched off.' });
+		return request.formData().then((fd) => {
+			const yes = fd.get('answer') === 'yes';
+			recordShareMore(view.id, yes);
+			redirect(303, `/s/${params.token}?step=${yes ? 'join' : 'bye'}`);
+		});
 	},
 	join: async (event) => {
 		const view = shareView(event.params.token);

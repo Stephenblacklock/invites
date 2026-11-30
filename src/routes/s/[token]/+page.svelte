@@ -80,9 +80,19 @@
 	{:else if data.mode === 'passed'}
 		<div class="center-page">
 			<div class="brand-mark" aria-hidden="true"><img src="/icon.svg" alt="" width="72" height="72" /></div>
-			<h1>No worries</h1>
-			<p class="muted">Thanks for looking. Want to see what else {who}'s lot have on?</p>
-			<p><a class="btn primary" href="?step=join">Take a look at more</a></p>
+			<h1>Noted, thanks</h1>
+			<p class="muted">Are you interested in checking out other events {who}'s lot have on?</p>
+			<form method="POST" action="?/more" class="stack-form">
+				<button class="btn primary" name="answer" value="yes">Yes, show me</button>
+				<button class="btn ghost" name="answer" value="no">No thanks</button>
+			</form>
+			{#if form?.error}<p class="error" role="alert">{form.error}</p>{/if}
+		</div>
+	{:else if data.mode === 'bye'}
+		<div class="center-page">
+			<div class="brand-mark" aria-hidden="true"><img src="/icon.svg" alt="" width="72" height="72" /></div>
+			<h1>All good</h1>
+			<p class="muted">Thanks for taking a look. If you change your mind, the link still works for a couple of weeks.</p>
 		</div>
 	{/if}
 </main>

@@ -1249,7 +1249,12 @@ ok((await alice.req(evPath)).status === 404, 'deleted event is 404');
 	const passer = new Client('10.0.15.11');
 	const ps = await passer.post('/s/' + tok + '?/pass', {});
 	ok(ps.status === 303 && loc(ps).includes('step=passed'), 'not for me leads to the thanks page');
-	ok((await html(await passer.req('/s/' + tok + '?step=passed'))).includes('Take a look at more'), 'which offers to look at more');
+	ok((await html(await passer.req('/s/' + tok + '?step=passed'))).includes('interested in checking out other events'), 'which asks if they want to see other events');
+	const no1 = await passer.post('/s/' + tok + '?/more', { answer: 'no' });
+	ok(no1.status === 303 && loc(no1).includes('step=bye') && (await html(await passer.req('/s/' + tok + '?step=bye'))).includes('All good'), 'saying no ends politely');
+	const yes1 = await new Client('10.0.15.16').post('/s/' + tok + '?/more', { answer: 'yes' });
+	ok(yes1.status === 303 && loc(yes1).includes('step=join'), 'saying yes leads to the account form');
+	ok((await html(await tia.req('/events/' + eid))).includes('1 keen to see more'), 'the sharer sees how many wanted to see more');
 	ok((await html(await tia.req('/events/' + eid))).includes('1 passed'), 'the sharer sees how many passed');
 
 	// no, then join anyway: account but not keen

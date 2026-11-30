@@ -205,7 +205,10 @@ const MIGRATIONS = [
 		score INTEGER NOT NULL CHECK (score BETWEEN 0 AND 3),
 		created_at TEXT NOT NULL DEFAULT (datetime('now')),
 		PRIMARY KEY (event_id, person_id)
-	);`
+	);`,
+	// v19: after passing on a shared event, did they want to look at other events?
+	`ALTER TABLE invite ADD COLUMN more_yes INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE invite ADD COLUMN more_no INTEGER NOT NULL DEFAULT 0;`
 ];
 
 let _db;
@@ -454,11 +457,11 @@ export function shareToken(eventId, personId, title) {
 /** How a member's links for an event are doing: opened-and-passed, joined and places left. */
 export function shareStats(eventId, personId) {
 	const r = db()
-		.prepare(`SELECT COALESCE(SUM(uses), 0) AS joined, COALESCE(SUM(passes), 0) AS passes, COUNT(*) AS links,
+		.prepare(`SELECT COALESCE(SUM(uses), 0) AS joined, COALESCE(SUM(passes), 0) AS passes, COALESCE(SUM(more_yes), 0) AS more_yes, COUNT(*) AS links,
 			COALESCE(SUM(CASE WHEN ${INVITE_LIVE} THEN max_uses - uses ELSE 0 END), 0) AS left
 			FROM invite WHERE event_id = ? AND shared_by = ? AND revoked = 0`)
 		.get(eventId, personId);
-	return { joined: r.joined, passes: r.passes, left: r.left, active: r.links > 0 && r.left > 0 };
+	return { joined: r.joined, passes: r.passes, more_yes: r.more_yes, left: r.left, active: r.links > 0 && r.left > 0 };
 }
 export function revokeShare(eventId, personId) {
 	db().prepare('UPDATE invite SET revoked = 1 WHERE event_id = ? AND shared_by = ?').run(eventId, personId);
@@ -472,6 +475,9 @@ export function shareView(token) {
 			WHERE i.token = ? AND i.event_id IS NOT NULL AND i.revoked = 0 AND i.created_at > datetime('now', '-14 days')`)
 		.get(token);
 	return r ? { ...r, full: !!r.full } : null;
+}
+export function recordShareMore(inviteId, wants) {
+	db().prepare(`UPDATE invite SET ${wants ? 'more_yes = more_yes + 1' : 'more_no = more_no + 1'} WHERE id = ?`).run(inviteId);
 }
 export function recordSharePass(inviteId) {
 	db().prepare('UPDATE invite SET passes = passes + 1 WHERE id = ?').run(inviteId);

@@ -20,7 +20,7 @@ optionally add an email. Links expire after 14 days. On a brand-new install the 
 
 **Share previews.** Any member can tap "Get a share link" on an event. A stranger opening `/s/<secret>` sees that one event as a card (no names,
 no chat link). Interested leads to account creation (name, then password) and they land on the event already keen; Not for me counts as a pass for
-the sharer and offers "take a look at more", which makes an account without marking them keen. A link holds 5 people, lasts 14 days, closes if the
+the sharer and asks whether they want to see other events (noted either way); yes makes an account without marking them keen. A link holds 5 people, lasts 14 days, closes if the
 event is locked, and the member can switch it off. The sharer is told (daily brief) when someone joins through it.
 
 **Ratings.** Once an event has happened (or, for a run of dates, started), people who were in can score it 1 meh / 2 good / 3 loved it, or say
