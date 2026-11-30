@@ -169,7 +169,31 @@ const MIGRATIONS = [
 		person_id INTEGER REFERENCES person(id) ON DELETE SET NULL,
 		note TEXT NOT NULL DEFAULT ''
 	);
-	CREATE INDEX event_reservation_event ON event_reservation (event_id);`
+	CREATE INDEX event_reservation_event ON event_reservation (event_id);`,
+	// v17: real accounts (password, optional email, notification choices) and the queue behind the daily brief
+	`ALTER TABLE person ADD COLUMN password_hash TEXT;
+	ALTER TABLE person ADD COLUMN email TEXT;
+	ALTER TABLE person ADD COLUMN notify_daily INTEGER NOT NULL DEFAULT 1;
+	ALTER TABLE person ADD COLUMN notify_weekly INTEGER NOT NULL DEFAULT 1;
+	ALTER TABLE person ADD COLUMN unsub_token TEXT;
+	ALTER TABLE person ADD COLUMN last_daily TEXT;
+	ALTER TABLE person ADD COLUMN last_weekly TEXT;
+	CREATE UNIQUE INDEX person_email ON person (email COLLATE NOCASE) WHERE email IS NOT NULL;
+	CREATE TABLE login_token (
+		token_hash TEXT PRIMARY KEY,
+		person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+		expires_at INTEGER NOT NULL
+	);
+	CREATE TABLE notification (
+		id INTEGER PRIMARY KEY,
+		person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+		kind TEXT NOT NULL,
+		event_id INTEGER,
+		text TEXT NOT NULL,
+		created_at TEXT NOT NULL DEFAULT (datetime('now')),
+		sent_at TEXT
+	);
+	CREATE INDEX notification_pending ON notification (person_id, sent_at);`
 ];
 
 let _db;
@@ -212,7 +236,13 @@ export function setMeta(key, value) {
 
 // ---------------------------------------------------------------- people
 export function getPerson(id) {
-	return db().prepare('SELECT id, name, is_admin, disabled, sess_epoch FROM person WHERE id = ?').get(id) ?? null;
+	return (
+		db()
+			.prepare(
+				'SELECT id, name, is_admin, disabled, sess_epoch, email, notify_daily, notify_weekly, (password_hash IS NOT NULL) AS has_password FROM person WHERE id = ?'
+			)
+			.get(id) ?? null
+	);
 }
 export function listPeople() {
 	return db().prepare('SELECT id, name FROM person ORDER BY name COLLATE NOCASE').all();
@@ -222,8 +252,92 @@ export function createPerson(name) {
 	ensureAdmin();
 	return Number(info.lastInsertRowid);
 }
+export const personCount = () => db().prepare('SELECT COUNT(*) AS n FROM person').get().n;
+/** First run only: the very first account becomes the admin. */
+export function createFirstAdmin(name, hash) {
+	return db().transaction(() => {
+		if (personCount() > 0) throw new Error('not first run');
+		const id = Number(db().prepare('INSERT INTO person (name, is_admin, password_hash) VALUES (?, 1, ?)').run(name, hash).lastInsertRowid);
+		return id;
+	})();
+}
 export function findPersonByName(name) {
 	return db().prepare('SELECT id, name FROM person WHERE name = ?').get(name) ?? null;
+}
+
+// ---------------------------------------------------------------- accounts: password, email, notification choices
+/** Sign-in lookup: a username or an email address, either case. */
+export function findLoginPerson(identifier) {
+	const v = String(identifier ?? '').trim();
+	if (!v) return null;
+	return (
+		db()
+			.prepare('SELECT id, name, disabled, sess_epoch, password_hash FROM person WHERE name = ? COLLATE NOCASE OR email = ? COLLATE NOCASE LIMIT 1')
+			.get(v, v) ?? null
+	);
+}
+/** Sets the password and signs out every other device (new epoch is returned for the current cookie). */
+export function setPasswordHash(personId, hash) {
+	db().prepare('UPDATE person SET password_hash = ?, sess_epoch = sess_epoch + 1 WHERE id = ?').run(hash, personId);
+	return db().prepare('SELECT sess_epoch FROM person WHERE id = ?').get(personId).sess_epoch;
+}
+export function getPasswordHash(personId) {
+	return db().prepare('SELECT password_hash FROM person WHERE id = ?').get(personId)?.password_hash ?? null;
+}
+/** @returns {'ok'|'taken'} */
+export function setEmail(personId, email) {
+	try {
+		db().prepare('UPDATE person SET email = ? WHERE id = ?').run(email || null, personId);
+		return 'ok';
+	} catch (e) {
+		if (String(e.code).startsWith('SQLITE_CONSTRAINT')) return 'taken';
+		throw e;
+	}
+}
+/** @returns {'ok'|'taken'} */
+export function renamePerson(personId, name) {
+	try {
+		db().prepare('UPDATE person SET name = ? WHERE id = ?').run(name, personId);
+		return 'ok';
+	} catch (e) {
+		if (String(e.code).startsWith('SQLITE_CONSTRAINT')) return 'taken';
+		throw e;
+	}
+}
+export function setNotifyPrefs(personId, daily, weekly) {
+	db().prepare('UPDATE person SET notify_daily = ?, notify_weekly = ? WHERE id = ?').run(daily ? 1 : 0, weekly ? 1 : 0, personId);
+}
+export function unsubToken(personId) {
+	const r = db().prepare('SELECT unsub_token FROM person WHERE id = ?').get(personId);
+	if (r?.unsub_token) return r.unsub_token;
+	const t = crypto.randomBytes(18).toString('base64url');
+	db().prepare('UPDATE person SET unsub_token = ? WHERE id = ?').run(t, personId);
+	return t;
+}
+export function personByUnsubToken(token) {
+	if (!token || token.length < 16) return null;
+	return db().prepare('SELECT id, name, notify_daily, notify_weekly FROM person WHERE unsub_token = ?').get(token) ?? null;
+}
+
+// one-time email sign-in links (15 minutes, hashed at rest)
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+export function createLoginToken(personId) {
+	const token = crypto.randomBytes(24).toString('base64url');
+	const d = db();
+	d.prepare('DELETE FROM login_token WHERE expires_at < ?').run(Math.floor(Date.now() / 1000));
+	d.prepare('INSERT INTO login_token (token_hash, person_id, expires_at) VALUES (?, ?, ?)').run(sha(token), personId, Math.floor(Date.now() / 1000) + 15 * 60);
+	return token;
+}
+const LOGIN_TOKEN_LIVE = 'SELECT p.id, p.name, p.sess_epoch FROM login_token t JOIN person p ON p.id = t.person_id WHERE t.token_hash = ? AND t.expires_at >= ? AND p.disabled = 0';
+export function peekLoginToken(token) {
+	if (!token || token.length < 16) return null;
+	return db().prepare(LOGIN_TOKEN_LIVE).get(sha(token), Math.floor(Date.now() / 1000)) ?? null;
+}
+export function consumeLoginToken(token) {
+	const p = peekLoginToken(token);
+	if (!p) return null;
+	const info = db().prepare('DELETE FROM login_token WHERE token_hash = ?').run(sha(token));
+	return info.changes ? p : null;
 }
 
 // ---------------------------------------------------------------- invite links, admin, access
@@ -247,6 +361,8 @@ export function resetInviteToken(personId, signOut = true) {
 	db()
 		.prepare(`UPDATE person SET invite_token = ?, invite_used_at = NULL, sess_epoch = sess_epoch + ? WHERE id = ?`)
 		.run(token, signOut ? 1 : 0, personId);
+	// an admin reset is a fresh start: the person comes back in by the link and picks a new password
+	if (signOut) db().prepare('UPDATE person SET password_hash = NULL WHERE id = ?').run(personId);
 	return token;
 }
 
@@ -254,7 +370,7 @@ export function resetInviteToken(personId, signOut = true) {
 export function personByInviteToken(token) {
 	if (!token || token.length < 16) return null;
 	return (
-		db().prepare('SELECT id, name, sess_epoch FROM person WHERE invite_token = ? AND disabled = 0').get(token) ?? null
+		db().prepare('SELECT id, name, sess_epoch, (password_hash IS NOT NULL) AS has_password FROM person WHERE invite_token = ? AND disabled = 0').get(token) ?? null
 	);
 }
 
@@ -269,7 +385,7 @@ export function setDisabled(personId, disabled) {
 /** Everyone, for the admin page. Links are made on demand for people who don't have one yet. */
 export function listPeopleAdmin() {
 	const rows = db()
-		.prepare('SELECT id, name, is_admin, disabled, invite_used_at FROM person ORDER BY name COLLATE NOCASE')
+		.prepare('SELECT id, name, is_admin, disabled, invite_used_at, (password_hash IS NOT NULL) AS has_password, (email IS NOT NULL) AS has_email FROM person ORDER BY name COLLATE NOCASE')
 		.all();
 	return rows.map((r) => ({ ...r, token: getInviteToken(r.id) }));
 }
@@ -330,7 +446,6 @@ export function tagCounts() {
 	return [...counts].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
 }
 
-export const passwordLoginOn = () => getMeta('password_login') !== 'off';
 
 // ---------------------------------------------------------------- stations & travel (private to each person)
 export function getStations(personId) {
@@ -688,6 +803,7 @@ export function eventsByDecision(personId, decision) {
 // ---------------------------------------------------------------- swipes
 /** interest (1-3) is only used for 'interested'; left null it keeps the earlier level (default 2). */
 export function setSwipe(personId, eventId, decision, interest = null) {
+	const before = getEvent(eventId);
 	const level = Number.isInteger(interest) && interest >= 1 && interest <= 3 ? interest : null;
 	db()
 		.prepare(
@@ -708,6 +824,35 @@ export function setSwipe(personId, eventId, decision, interest = null) {
 			)
 			.run(personId, eventId);
 	}
+	if (before) notifySwipe(before, getEvent(eventId), personId, decision);
+}
+
+// ---------------------------------------------------------------- notification queue (feeds the daily brief)
+export function notify(personId, kind, eventId, text) {
+	db().prepare('INSERT INTO notification (person_id, kind, event_id, text) VALUES (?, ?, ?, ?)').run(personId, kind, eventId, text);
+}
+const nameOf = (id) => db().prepare('SELECT name FROM person WHERE id = ?').get(id)?.name ?? 'Someone';
+
+function notifySwipe(before, after, personId, decision) {
+	const was = before.interested.find((p) => p.id === personId);
+	const me = nameOf(personId);
+	if (decision === 'interested' && !was) {
+		const now = after.interested.find((p) => p.id === personId);
+		if (before.created_by !== personId)
+			notify(before.created_by, 'join', before.id, `${me} ${now?.waiting ? 'joined the waiting list for' : 'is keen on'} ${before.title}`);
+		if (before.min_people != null && before.going_count < before.min_people && after.going_count >= before.min_people) {
+			const ids = new Set([before.created_by, ...after.interested.filter((p) => !p.waiting).map((p) => p.id)]);
+			for (const id of ids) notify(id, 'goahead', before.id, `${before.title} has enough people keen (${after.going_count} of ${before.min_people})`);
+		}
+	} else if (decision !== 'interested' && was) {
+		if (before.created_by !== personId) notify(before.created_by, 'leave', before.id, `${me} is out of ${before.title}`);
+		const waitingBefore = new Set(before.interested.filter((p) => p.waiting).map((p) => p.id));
+		for (const p of after.interested) if (waitingBefore.has(p.id) && !p.waiting) notify(p.id, 'promoted', before.id, `A spot opened up on ${before.title}: you're in`);
+	}
+}
+/** People to tell about activity on an event: its creator and everyone who is going. */
+function eventAudience(ev) {
+	return new Set([ev.created_by, ...ev.interested.filter((p) => !p.waiting).map((p) => p.id)]);
 }
 
 export function clearSwipe(personId, eventId) {
@@ -767,7 +912,11 @@ export function toggleVote(optionId, personId) {
 	const d = db();
 	const has = d.prepare('SELECT 1 FROM date_vote WHERE option_id = ? AND person_id = ?').get(optionId, personId);
 	if (has) d.prepare('DELETE FROM date_vote WHERE option_id = ? AND person_id = ?').run(optionId, personId);
-	else d.prepare('INSERT INTO date_vote (option_id, person_id) VALUES (?, ?)').run(optionId, personId);
+	else {
+		d.prepare('INSERT INTO date_vote (option_id, person_id) VALUES (?, ?)').run(optionId, personId);
+		const o = d.prepare('SELECT o.date, o.event_id, e.title, e.created_by FROM date_option o JOIN event e ON e.id = o.event_id WHERE o.id = ?').get(optionId);
+		if (o && o.created_by !== personId) notify(o.created_by, 'vote', o.event_id, `${nameOf(personId)} voted for ${o.date} on ${o.title}`);
+	}
 }
 
 // ---------------------------------------------------------------- comments
@@ -781,6 +930,8 @@ export function listComments(eventId) {
 }
 export function addComment(eventId, personId, body) {
 	db().prepare('INSERT INTO comment (event_id, person_id, body) VALUES (?, ?, ?)').run(eventId, personId, body);
+	const ev = getEvent(eventId);
+	if (ev) for (const id of eventAudience(ev)) if (id !== personId) notify(id, 'comment', eventId, `${nameOf(personId)} commented on ${ev.title}`);
 }
 export function deleteComment(id, personId) {
 	db().prepare('DELETE FROM comment WHERE id = ? AND person_id = ?').run(id, personId);

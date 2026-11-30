@@ -1,11 +1,11 @@
 // End-to-end smoke test against a running server.
 //   INVITES_PASSWORD=... ORIGIN=http://localhost:3100 PORT=3100 node build &
-//   BASE=http://localhost:3100 INVITES_PASSWORD=... node scripts/smoke.mjs
+//   BASE=http://localhost:3100 node scripts/smoke.mjs
 // Travel-time checks use a fake TfL/geocoder on :3199. Start the server with
 //   TFL_BASE=http://127.0.0.1:3199 GEOCODE_BASE=http://127.0.0.1:3199
 // and run this script with TRAVEL_TESTS=1 (without it those checks are skipped).
 const BASE = process.env.BASE ?? 'http://localhost:3100';
-const PASSWORD = process.env.INVITES_PASSWORD ?? 'test-password-123';
+
 
 let failed = 0;
 const ok = (cond, msg) => {
@@ -49,6 +49,17 @@ class Client {
 }
 
 const loc = (r) => r.headers.get('location');
+const PW = (name) => `pw-${name.replace(/\W/g, '')}-12345`;
+let adminClient; // set once the first (admin) account exists
+/** Join through a one-person invite made by the admin, then pick a password. */
+async function signUp(c, name) {
+	const note = 'su ' + name;
+	await adminClient.post('/admin?/invite', { kind: 'one', note });
+	const pg = await (await adminClient.req('/admin')).text();
+	const tok = pg.match(new RegExp('token:"([A-Za-z0-9_-]{20,})",note:"' + note.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '"'))?.[1];
+	await c.post('/join/' + tok, { name });
+	await c.post('/account/setup', { password: PW(name), confirm: PW(name) });
+}
 const addDays = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
 
 // ------------------------------------------------------------ health & gate
@@ -66,40 +77,44 @@ const addDays = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice
 	ok((login.headers.get('x-robots-tag') ?? '').includes('noindex'), 'noindex header set');
 }
 
-// ------------------------------------------------------------ password + rate limit
+// ------------------------------------------------------------ first account (admin) + sign-in + rate limit
+const alice = new Client('10.0.1.1');
+{
+	const lp = await (await new Client('10.0.0.9').req('/login')).text();
+	ok(lp.includes('Nobody has an account yet'), 'a fresh install offers to create the first account');
+	const r = await alice.post('/login?/first', { name: 'Alice', password: PW('Alice') });
+	ok(r.status === 303 && loc(r) === '/', 'first account is created and signed in');
+	ok((await alice.req('/admin')).status === 200, 'the first account is the admin');
+	ok((await new Client('10.0.1.9').post('/login?/first', { name: 'Mallory', password: 'mallory-pass-1' })).status === 403, 'first-run signup closes once someone exists');
+	ok(!(await (await new Client('10.0.0.8').req('/login')).text()).includes('Nobody has an account yet'), 'login page stops offering first-run');
+}
+adminClient = alice;
 {
 	const c = new Client('10.0.0.2');
 	for (let i = 0; i < 5; i++) {
-		const r = await c.post('/login', { password: 'wrong-' + i });
+		const r = await c.post('/login?/signin', { identifier: 'Alice', password: 'wrong-' + i });
 		ok(r.status === 401, `wrong password #${i + 1} rejected (401)`);
 	}
-	const blocked = await c.post('/login', { password: PASSWORD });
+	const blocked = await c.post('/login?/signin', { identifier: 'Alice', password: PW('Alice') });
 	ok(blocked.status === 429, 'even the right password is blocked after 5 failures from one IP');
 
-	// a different IP is unaffected, and success clears its counter
 	const d = new Client('10.0.0.3');
-	await d.post('/login', { password: 'nope' });
-	const good = await d.post('/login', { password: PASSWORD });
-	ok(good.status === 303 && loc(good) === '/who', 'correct password -> /who');
+	ok((await d.post('/login?/signin', { identifier: 'nobody', password: 'whatever-123' })).status === 401, 'unknown name is rejected the same way');
+	ok((await d.post('/login?/signin', { identifier: 'Alice', password: 'wrong' })).status === 401, 'wrong password rejected');
+	const good = await d.post('/login?/signin', { identifier: 'alice', password: PW('Alice') });
+	ok(good.status === 303 && loc(good) === '/', 'name sign-in works, any case');
+	ok((await d.req('/')).status === 200, 'and lands on the app');
 }
 
-// ------------------------------------------------------------ two friends
-const alice = new Client('10.0.1.1');
+// ------------------------------------------------------------ friends
 const bob = new Client('10.0.1.2');
-for (const [c, name] of [
-	[alice, 'Alice'],
-	[bob, 'Bob']
-]) {
-	await c.post('/login', { password: PASSWORD });
-	const w = await c.req('/');
-	ok(loc(w) === '/who', `${name}: no name yet -> /who`);
-	const made = await c.post('/who?/create', { name });
-	ok(made.status === 303 && loc(made) === '/', `${name}: name created`);
-}
+await signUp(bob, 'Bob');
+ok((await bob.req('/')).status === 200, 'Bob: joined by invite and set a password');
 {
-	const dup = await new Client('10.0.1.3');
-	await dup.post('/login', { password: PASSWORD });
-	const r = await dup.post('/who?/create', { name: 'alice' });
+	await alice.post('/admin?/invite', { kind: 'one', note: 'dupe' });
+	const pg = await (await alice.req('/admin')).text();
+	const tok = pg.match(/token:"([A-Za-z0-9_-]{20,})",note:"dupe"/)?.[1];
+	const r = await new Client('10.0.1.3').post('/join/' + tok, { name: 'alice' });
 	ok(r.status === 400, 'duplicate name (case-insensitive) rejected');
 }
 
@@ -161,8 +176,7 @@ ok(/class="vote-count">0</.test(await (await alice.req(evPath)).text()), 'vote c
 const outside = await bob.post(evPath + '?/addOption', { date: addDays(30) });
 ok(outside.status === 400, 'date outside the event range rejected');
 const nonMember = new Client('10.0.1.9');
-await nonMember.post('/login', { password: PASSWORD });
-await nonMember.post('/who?/create', { name: 'Carol' });
+await signUp(nonMember, 'Carol');
 const sneaky = await nonMember.post(evPath + '?/comment', { body: 'hi' });
 ok(sneaky.status === 403, 'non-members cannot comment');
 const c1 = await bob.post(evPath + '?/comment', { body: 'Meet at 6 by the entrance?' });
@@ -417,8 +431,7 @@ const call = (path, { method = 'GET', body, token = API_TOKEN_SHARED } = {}) =>
 	ok((await anon.req('/calendar/' + 'a'.repeat(32) + '.ics')).status === 404, 'feed with a wrong token is 404');
 	ok((await anon.req('/calendar/short.ics')).status === 404, 'feed with a malformed token is 404');
 	const other = new Client('10.0.2.4');
-	await other.post('/login', { password: PASSWORD });
-	await other.post('/who?/create', { name: 'Calendar Bob' });
+	await signUp(other, 'Calendar Bob');
 	const otherPlans = await (await other.req('/settings')).text();
 	const otherToken = /\/calendar\/([A-Za-z0-9_-]{32})\.ics/.exec(otherPlans)?.[1];
 	const otherFeed = await (await anon.req(`/calendar/${otherToken}.ics`)).text();
@@ -443,8 +456,7 @@ const call = (path, { method = 'GET', body, token = API_TOKEN_SHARED } = {}) =>
 
 	const mk = async (name) => {
 		const c = new Client('10.0.3.' + (10 + Math.floor(Math.random() * 200)));
-		await c.post('/login', { password: PASSWORD });
-		await c.post('/who?/create', { name });
+		await signUp(c, name);
 		return c;
 	};
 	const bob = await mk('Booker Bob');
@@ -576,14 +588,13 @@ const call = (path, { method = 'GET', body, token = API_TOKEN_SHARED } = {}) =>
 // ------------------------------------------------------------ settings + spots limit
 {
 	const settings = await (await alice.req('/settings')).text();
-	ok(settings.includes('Calendar') && settings.includes('Travel times') && settings.includes('Switch name'), 'settings page has calendar, travel times and account');
+	ok(settings.includes('Calendar') && settings.includes('Travel times') && settings.includes('Password') && settings.includes('Emails'), 'settings page has profile, emails, calendar and travel times');
 	const plansHtml = await (await alice.req('/plans')).text();
 	ok(!plansHtml.includes('Subscribe') && !plansHtml.includes('Your stations'), 'plans page no longer carries the calendar and travel panels');
 
 	const mk = async (name) => {
 		const c = new Client('10.0.5.' + (10 + Math.floor(Math.random() * 200)));
-		await c.post('/login', { password: PASSWORD });
-		await c.post('/who?/create', { name });
+		await signUp(c, name);
 		return c;
 	};
 	const cat = await mk('Cat Spots');
@@ -623,8 +634,7 @@ const call = (path, { method = 'GET', body, token = API_TOKEN_SHARED } = {}) =>
 {
 	const mk = async (name) => {
 		const c = new Client('10.0.6.' + (10 + Math.floor(Math.random() * 200)));
-		await c.post('/login', { password: PASSWORD });
-		await c.post('/who?/create', { name });
+		await signUp(c, name);
 		return c;
 	};
 	const eve = await mk('Eve Club');
@@ -680,8 +690,7 @@ const call = (path, { method = 'GET', body, token = API_TOKEN_SHARED } = {}) =>
 {
 	const mk = async (name) => {
 		const c = new Client('10.0.7.' + (10 + Math.floor(Math.random() * 200)));
-		await c.post('/login', { password: PASSWORD });
-		await c.post('/who?/create', { name });
+		await signUp(c, name);
 		return c;
 	};
 	const ivy = await mk('Ivy Meter');
@@ -705,11 +714,11 @@ const call = (path, { method = 'GET', body, token = API_TOKEN_SHARED } = {}) =>
 
 	// the CSRF check lets in-app browsers (missing or "null" Origin) through but still blocks cross-site posts
 	const post = (headers) =>
-		fetch(BASE + '/login', {
+		fetch(BASE + '/login?/signin', {
 			method: 'POST',
 			redirect: 'manual',
 			headers: { 'content-type': 'application/x-www-form-urlencoded', 'cf-connecting-ip': '10.0.8.' + Math.floor(Math.random() * 250), ...headers },
-			body: new URLSearchParams({ password: 'wrong' })
+			body: new URLSearchParams({ identifier: 'nobody', password: 'wrong' })
 		});
 	ok((await post({})).status === 401, 'a form post with no Origin is allowed (in-app browsers)');
 	ok((await post({ origin: 'null' })).status === 401, 'a form post with a "null" Origin is allowed');
@@ -764,8 +773,7 @@ if (process.env.TRAVEL_TESTS !== '1') {
 	ok((await (await alice.req('/stations/search?q=b')).json()).stations.length === 0, 'station search needs at least 2 letters');
 
 	const bobT = new Client('10.0.4.2');
-	await bobT.post('/login', { password: PASSWORD });
-	await bobT.post('/who?/create', { name: 'Travel Bob' });
+	await signUp(bobT, 'Travel Bob');
 
 	ok((await alice.post('/stations?/save', { kind: 'home', id: '../x', name: 'Nope' })).status === 400, 'saving a station with a bad id is refused');
 	ok((await alice.post('/stations?/save', { kind: 'club', id: 'HUBBOW', name: 'Nope' })).status === 400, 'saving a station with a bad kind is refused');
@@ -822,80 +830,94 @@ const del = await alice.post(evPath + '?/delete', {});
 ok(del.status === 303 && loc(del) === '/plans', 'creator can delete the event');
 ok((await alice.req(evPath)).status === 404, 'deleted event is 404');
 
-// ------------------------------------------------------------ personal invite links, admin
+// ------------------------------------------------------------ accounts, personal links, admin
 {
-	const tokenOf = async (c) => (await (await c.req('/settings')).text()).match(/\/join\/([A-Za-z0-9_-]{20,})/)?.[1];
 	const mk = async (name, ip) => {
 		const c = new Client(ip);
-		await c.post('/login', { password: PASSWORD });
-		await c.post('/who?/create', { name });
+		await signUp(c, name);
 		return c;
 	};
-	const dora = await mk('Dora', '10.0.7.1');
-	const tokD = await tokenOf(dora);
-	ok(!!tokD, 'settings shows a personal sign-in link');
-	ok((await tokenOf(dora)) === tokD, 'the link stays the same between visits');
+	const idOf = async (name) => {
+		const h = await (await alice.req('/admin')).text();
+		return h.match(new RegExp(`id:(\\d+),name:"${name}"`))?.[1];
+	};
+	const linkOf = async (name) => {
+		const h = await (await alice.req('/admin')).text();
+		return h.match(new RegExp(`name:"${name}"[^}]*?token:"([A-Za-z0-9_-]{16,})"`))?.[1];
+	};
 
-	const anon = new Client('10.0.7.2');
-	const landing = await anon.req('/join/' + tokD);
-	ok(landing.status === 200 && (await landing.text()).includes('Continue as Dora'), 'join page names the person and needs a tap');
-	ok((await anon.req('/')).status === 303, 'opening the link alone does not sign in');
-	const go = await anon.post('/join/' + tokD, {});
-	ok(go.status === 303 && loc(go) === '/', 'tapping continue signs in');
-	ok((await anon.req('/')).status === 200, 'signed in as Dora via link');
-	ok((await (await anon.req('/settings')).text()).includes(tokD), 'same person, same link');
-	ok((await new Client('10.0.7.3').req('/join/not-a-real-token-at-all-0000')).status === 200, 'unknown link shows a friendly page');
+	// the old name picker and shared password are gone
+	ok((await alice.req('/who')).status === 404, 'there is no name picker any more');
+	const dora = await mk('Dora', '10.0.7.1');
+	ok((await dora.req('/')).status === 200, 'a new person is in once they have picked a password');
+	ok(!(await (await dora.req('/settings')).text()).includes('/join/'), 'settings no longer hands out a sign-in link');
+
+	// a link that has been used up by someone with a password is harmless
+	const tokD = await linkOf('Dora');
+	const landing = await new Client('10.0.7.2').req('/join/' + tokD);
+	ok(landing.status === 200 && (await landing.text()).includes('already set up'), 'a set-up person’s link only points to sign in');
+	ok((await new Client('10.0.7.2').post('/join/' + tokD, {})).status === 403, 'and cannot sign anyone in');
 	ok((await new Client('10.0.7.3').post('/join/not-a-real-token-at-all-0000', {})).status === 404, 'unknown link cannot sign in');
+
+	// signing in as someone else is not possible without their password
+	const sneak = new Client('10.0.7.5');
+	ok((await sneak.post('/login?/signin', { identifier: 'Dora', password: 'guess-guess-1' })).status === 401, 'wrong password cannot get into Dora’s account');
+	ok((await sneak.req('/')).status === 303, 'and stays signed out');
+	const good = new Client('10.0.7.13');
+	ok((await good.post('/login?/signin', { identifier: 'Dora', password: PW('Dora') })).status === 303, 'Dora signs in with her name and password');
+	ok((await good.req('/')).status === 200, 'and is in');
 
 	// admin gate
 	ok((await dora.req('/admin')).status === 403, 'non-admin cannot open /admin');
 	ok((await dora.post('/admin?/pause', { id: 1 })).status === 403, 'non-admin cannot pause people');
-	const adminPage = await alice.req('/admin');
-	const ah = await adminPage.text();
-	ok(adminPage.status === 200 && ah.includes('Dora') && ah.includes(tokD), 'admin sees everyone and their links');
+	const ah = await (await alice.req('/admin')).text();
+	ok(ah.includes('Dora') && ah.includes('Account set up'), 'admin sees everyone and whether they are set up');
 
-	// reset: old link dead, devices signed out
-	const reset = await alice.post('/admin?/reset', { id: await idOf('Dora') });
-	ok(reset.status !== 403 && reset.status < 400, 'admin can make a new link');
-	ok((await dora.req('/')).status === 303, 'old devices are signed out after a new link');
-	ok((await anon.req('/')).status === 303, 'the link device is signed out too');
-	ok((await new Client('10.0.7.4').post('/join/' + tokD, {})).status === 404, 'old link no longer works');
-
-	const adminAfter = await (await alice.req('/admin')).text();
-	ok(!adminAfter.includes(tokD) && /\/join\/|token/.test(adminAfter), 'admin page shows the new link only');
-
-	async function idOf(name) {
-		const h = await (await alice.req('/admin')).text();
-		const m = h.match(new RegExp(`id:(\\d+),name:"${name}"`));
-		return m?.[1];
-	}
+	// reset: password cleared, devices signed out, link works once more and a new password is required
+	ok((await alice.post('/admin?/reset', { id: await idOf('Dora') })).status < 400, 'admin can reset someone’s sign-in');
+	ok((await dora.req('/')).status === 303, 'their devices are signed out');
+	ok((await new Client('10.0.7.14').post('/login?/signin', { identifier: 'Dora', password: PW('Dora') })).status === 401, 'the old password no longer works');
+	const tokD2 = await linkOf('Dora');
+	ok(!!tokD2 && tokD2 !== tokD, 'a fresh link is made');
+	const back = new Client('10.0.7.15');
+	ok((await (await back.req('/join/' + tokD2)).text()).includes('Continue as Dora'), 'the new link names the person');
+	ok((await back.post('/join/' + tokD2, {})).status === 303, 'tapping it signs them in');
+	const toSetup = await back.req('/');
+	ok(toSetup.status === 303 && loc(toSetup) === '/account/setup', 'but only to the password page until they set one');
+	ok((await back.req('/events/new')).status === 303, 'nothing else opens before that');
+	ok((await back.post('/account/setup', { password: 'short', confirm: 'short' })).status === 400, 'a short password is refused');
+	ok((await back.post('/account/setup', { password: 'longenough-1', confirm: 'different-pass' })).status === 400, 'mismatched passwords are refused');
+	ok((await back.post('/account/setup', { password: 'brand-new-pass-1', confirm: 'brand-new-pass-1' })).status === 303, 'a good password finishes setup');
+	ok((await back.req('/')).status === 200, 'and they are in');
+	ok((await new Client('10.0.7.16').post('/login?/signin', { identifier: 'Dora', password: 'brand-new-pass-1' })).status === 303, 'the new password signs in');
 
 	// pause / resume
 	const eve = await mk('Eve', '10.0.7.6');
-	const tokE = await tokenOf(eve);
 	const eveId = await idOf('Eve');
 	await alice.post('/admin?/pause', { id: eveId });
 	ok((await eve.req('/')).status === 303, 'a paused person is signed out');
-	ok((await new Client('10.0.7.7').post('/join/' + tokE, {})).status === 404, "a paused person's link is off");
-	const who = await new Client('10.0.7.8');
-	await who.post('/login', { password: PASSWORD });
-	const pickEve = await who.post('/who?/pick', { id: eveId });
-	ok(pickEve.status === 400, 'a paused person cannot be picked with the password');
+	ok((await new Client('10.0.7.7').post('/login?/signin', { identifier: 'Eve', password: PW('Eve') })).status === 401, 'and cannot sign in again');
 	await alice.post('/admin?/resume', { id: eveId });
-	ok((await new Client('10.0.7.9').post('/join/' + tokE, {})).status === 303, 'resumed link works again');
+	ok((await new Client('10.0.7.9').post('/login?/signin', { identifier: 'Eve', password: PW('Eve') })).status === 303, 'resumed people can sign in');
 
-	// admin cannot pause themselves
-	const aliceId = await idOf('Alice');
-	ok((await alice.post('/admin?/pause', { id: aliceId })).status === 400, 'admin cannot pause themselves');
+	ok((await alice.post('/admin?/pause', { id: await idOf('Alice') })).status === 400, 'admin cannot pause themselves');
 
-	// password fallback toggle
-	await alice.post('/admin?/passwordLogin', { on: '0' });
-	const noPw = new Client('10.0.7.10');
-	ok((await noPw.post('/login', { password: PASSWORD })).status === 403, 'password sign-in can be switched off');
-	ok(!(await (await noPw.req('/login')).text()).includes('name="password"'), 'login page hides the password box');
-	ok((await new Client('10.0.7.11').post('/join/' + tokE, {})).status === 303, 'links still work with password off');
-	await alice.post('/admin?/passwordLogin', { on: '1' });
-	ok((await new Client('10.0.7.12').post('/login', { password: PASSWORD })).status === 303, 'password sign-in can be switched back on');
+	// profile: name, email, password change
+	const pc = await mk('Pam', '10.0.7.20');
+	ok((await pc.post('/settings?/name', { name: 'alice' })).status === 400, 'cannot take someone else’s name');
+	ok((await pc.post('/settings?/name', { name: 'Pamela' })).status < 400, 'can rename yourself');
+	ok((await new Client('10.0.7.21').post('/login?/signin', { identifier: 'pamela', password: PW('Pam') })).status === 303, 'the new name is the username');
+	ok((await pc.post('/settings?/email', { email: 'not-an-email' })).status === 400, 'a bad email is refused');
+	ok((await pc.post('/settings?/email', { email: 'pam@example.com' })).status < 400, 'email can be added');
+	ok((await mk('Quill', '10.0.7.22').then((q) => q.post('/settings?/email', { email: 'PAM@example.com' }))).status === 400, 'an email already in use is refused');
+	ok((await new Client('10.0.7.23').post('/login?/signin', { identifier: 'pam@example.com', password: PW('Pam') })).status === 303, 'email works as the username');
+	ok((await pc.post('/settings?/password', { current: 'wrong-wrong-1', password: 'another-pass-1', confirm: 'another-pass-1' })).status === 400, 'changing password needs the current one');
+	const other = new Client('10.0.7.24');
+	await other.post('/login?/signin', { identifier: 'Pamela', password: PW('Pam') });
+	ok((await pc.post('/settings?/password', { current: PW('Pam'), password: 'another-pass-1', confirm: 'another-pass-1' })).status < 400, 'password can be changed');
+	ok((await pc.req('/')).status === 200, 'this device stays signed in');
+	ok((await other.req('/')).status === 303, 'other devices are signed out');
+	ok((await new Client('10.0.7.25').post('/login?/signin', { identifier: 'Pamela', password: 'another-pass-1' })).status === 303, 'the new password works');
 }
 
 // ------------------------------------------------------------ nameless sign-up invites
@@ -912,6 +934,8 @@ ok((await alice.req(evPath)).status === 404, 'deleted event is 404');
 	ok((await f.post('/join/' + tok, { name: 'alice' })).status === 400, 'a taken name is refused');
 	const made = await f.post('/join/' + tok, { name: 'Fran' });
 	ok(made.status === 303 && loc(made) === '/', 'typing a name creates the account');
+	ok(loc(await f.req('/')) === '/account/setup', 'a new person is sent to pick a password first');
+	await f.post('/account/setup', { password: PW('Fran'), confirm: PW('Fran') });
 	ok((await f.req('/')).status === 200, 'new person is signed in');
 	const again = new Client('10.0.8.2');
 	ok((await again.post('/join/' + tok, { name: 'Fran2' })).status === 404, 'an invite only works once');
@@ -1016,6 +1040,7 @@ ok((await alice.req(evPath)).status === 404, 'deleted event is 404');
 	ok(!!tok, 'admin can make a group invite');
 	const one = new Client('10.0.12.1');
 	ok((await one.post('/join/' + tok, { name: 'Gwen' })).status === 303, 'first person joins through the group link');
+	await one.post('/account/setup', { password: PW('Gwen'), confirm: PW('Gwen') });
 	const two = new Client('10.0.12.2');
 	ok((await two.post('/join/' + tok, { name: 'Hal' })).status === 303, 'second person joins through the same link');
 	ok((await new Client('10.0.12.3').post('/join/' + tok, { name: 'Ivy' })).status === 404, 'the link stops when it is full');
@@ -1029,6 +1054,7 @@ ok((await alice.req(evPath)).status === 404, 'deleted event is 404');
 	const i2 = p2.match(/id:(\d+),token:"[^"]+",note:"Revoked chat"/)?.[1];
 	const early = new Client('10.0.12.4');
 	await early.post('/join/' + t2, { name: 'Jon' });
+	await early.post('/account/setup', { password: PW('Jon'), confirm: PW('Jon') });
 	await alice.post('/admin?/revokeInvite', { id: i2 });
 	ok((await new Client('10.0.12.5').post('/join/' + t2, { name: 'Kit' })).status === 404, 'a revoked group link stops working');
 	ok((await early.req('/')).status === 200, 'people who already joined stay in after a revoke');
@@ -1053,6 +1079,7 @@ ok((await alice.req(evPath)).status === 404, 'deleted event is 404');
 		const tk = pg.match(new RegExp('token:"([A-Za-z0-9_-]{20,})",note:"lock ' + name + '"'))?.[1];
 		const c = new Client(ip);
 		await c.post('/join/' + tk, { name });
+		await c.post('/account/setup', { password: PW(name), confirm: PW(name) });
 		return c;
 	};
 	const mia = await join('10.0.13.1', 'Mia'), ned = await join('10.0.13.2', 'Ned'), ola = await join('10.0.13.3', 'Ola');
@@ -1106,6 +1133,82 @@ ok((await alice.req(evPath)).status === 404, 'deleted event is 404');
 	await alice.post('/events/' + eid + '?/unlock', {});
 	const quinDeck = await html(await (await join('10.0.13.6', 'Rae')).req('/'));
 	ok(quinDeck.includes('Lockable Dinner'), 'unlocking brings the event back to the deck');
+}
+
+// ------------------------------------------------------------ email: prompt, sign-in link, daily brief, weekly digest
+{
+	const fs = await import('node:fs');
+	const MAIL = process.env.MAIL_TEST_FILE;
+	const mails = () => (fs.existsSync(MAIL) ? fs.readFileSync(MAIL, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+	const mk = async (name, ip) => {
+		const c = new Client(ip);
+		await signUp(c, name);
+		return c;
+	};
+	const html = async (r) => await r.text();
+	const fay = await mk('Fay', '10.0.14.1'), gus = await mk('Gus', '10.0.14.2'), hana = await mk('Hana', '10.0.14.3');
+	ok(!!MAIL, 'mail test file is configured');
+	ok((await html(await hana.req('/'))).includes('Add your email?'), 'someone with no email is asked for one');
+	await fay.post('/settings?/email', { email: 'fay@example.com' });
+	await gus.post('/settings?/email', { email: 'gus@example.com' });
+	ok(!(await html(await fay.req('/'))).includes('Add your email?'), 'and not asked once they have one');
+	ok((await html(await new Client('10.0.14.9').req('/login'))).includes('Email me a sign-in link'), 'login offers an emailed link when mail is on');
+
+	// emailed sign-in link
+	const n0 = mails().length;
+	const req = await new Client('10.0.14.4').post('/login?/link', { identifier: 'fay@example.com' });
+	ok(req.status === 200, 'asking for a link answers normally');
+	const m1 = mails().slice(n0);
+	ok(m1.length === 1 && m1[0].to === 'fay@example.com', 'the link is emailed to the account');
+	const linkTok = m1[0]?.text.match(/\/login\/link\/([A-Za-z0-9_-]+)/)?.[1];
+	await new Client('10.0.14.5').post('/login?/link', { identifier: 'nobody-at-all' });
+	await new Client('10.0.14.6').post('/login?/link', { identifier: 'Hana' });
+	ok(mails().length === n0 + 1, 'unknown names and people without an email get no mail (same answer either way)');
+	const lc = new Client('10.0.14.7');
+	ok((await html(await lc.req('/login/link/' + linkTok))).includes('Continue as Fay'), 'the link page names the person');
+	ok((await lc.req('/')).status === 303, 'opening it alone does not sign in');
+	ok((await lc.post('/login/link/' + linkTok, {})).status === 303 && (await lc.req('/')).status === 200, 'tapping continue signs in');
+	ok((await new Client('10.0.14.8').post('/login/link/' + linkTok, {})).status === 404, 'the link works once');
+
+	// daily brief: only when something happened
+	const mkEv = await fay.post('/events/new', { title: 'Email Night', start_date: addDays(6), min_people: '2' });
+	const eid = Number(loc(mkEv).split('/').pop());
+	const before = mails().length;
+	ok((await alice.post('/admin?/sendNow', { kind: 'daily' })).status < 400 && mails().length === before, 'no activity, no daily email');
+	await gus.req('/api/swipe', { method: 'POST', json: { eventId: eid, decision: 'interested' } });
+	await alice.post('/admin?/sendNow', { kind: 'daily' });
+	const daily = mails().slice(before);
+	const toFay = daily.find((m) => m.to === 'fay@example.com'), toGus = daily.find((m) => m.to === 'gus@example.com');
+	ok(!!toFay && toFay.text.includes('Gus is keen on Email Night') && toFay.text.includes('enough people keen'), 'the organiser is told who joined and that it has enough people');
+	ok(!!toGus && toGus.text.includes('enough people keen'), 'a member is told the event reached its go-ahead number');
+	ok(!daily.some((m) => m.to === 'hana@example.com'), 'nobody else is emailed');
+	const again = mails().length;
+	await alice.post('/admin?/sendNow', { kind: 'daily' });
+	ok(mails().length === again, 'items are only sent once');
+	await gus.post(`/events/${eid}?/addComment`, { body: 'Count me in' }).catch(() => {});
+	ok(toFay.text.includes('/unsub/') && toFay.text.includes('/settings'), 'emails carry a settings and an unsubscribe link');
+
+	// unsubscribe
+	const ut = toFay.text.match(/\/unsub\/([A-Za-z0-9_-]+)/)?.[1];
+	ok((await html(await new Client('10.0.14.10').req('/unsub/' + ut))).includes('Stop all emails'), 'the unsubscribe page works without signing in');
+	await new Client('10.0.14.10').post('/unsub/' + ut, { which: 'daily' });
+	ok(!(await html(await fay.req('/settings'))).match(/name="daily"[^>]*checked/), 'daily note is off after unsubscribing from it');
+
+	// weekly roundup with an admin note
+	await alice.post('/admin?/digestNote', { note: 'New: you can now hold spots on events.' });
+	const w0 = mails().length;
+	await hana.post('/settings?/email', { email: 'hana@example.com' });
+	await alice.post('/admin?/sendNow', { kind: 'weekly' });
+	const weekly = mails().slice(w0);
+	const toHana = weekly.find((m) => m.to === 'hana@example.com');
+	ok(!!toHana && toHana.text.includes('Email Night') && toHana.text.includes('hold spots'), 'the weekly roundup lists new events and carries the admin note');
+	const toGusW = weekly.find((m) => m.to === 'gus@example.com');
+	ok(!!toGusW && !(toGusW.text.match(/New this week:([\s\S]*?)(\n\n|$)/)?.[1] ?? '').includes('Email Night') && toGusW.text.includes('Coming up for you'), 'events you already swiped on are not listed as new, but show under coming up');
+	ok(!(await html(await alice.req('/admin'))).includes('hold spots on events'), 'the note clears after the weekly run');
+	await hana.post('/settings?/notify', {});
+	const w1 = mails().length;
+	await alice.post('/admin?/sendNow', { kind: 'weekly' });
+	ok(!mails().slice(w1).some((m) => m.to === 'hana@example.com'), 'turning both off stops her emails');
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nAll checks passed');

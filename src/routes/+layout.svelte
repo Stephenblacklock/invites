@@ -2,9 +2,20 @@
 	import '../app.css';
 	import { page } from '$app/state';
 	import { hue } from '#lib/format.js';
+	import { enhance } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
+	import { browser } from '$app/environment';
 
 	let { data, children } = $props();
 	const path = $derived(page.url.pathname);
+	// no email yet: ask once each time they open the app (this browser session), never blocking
+	let asked = $state(browser && sessionStorage.getItem('email_prompt') === '1');
+	let emailErr = $state('');
+	const askEmail = $derived(!!data.person && !data.person.has_email && !asked && path !== '/account/setup');
+	function later() {
+		asked = true;
+		try { sessionStorage.setItem('email_prompt', '1'); } catch { /* private mode */ }
+	}
 	const isActive = (href) => (href === '/' ? path === '/' : path.startsWith(href));
 </script>
 
@@ -17,6 +28,29 @@
 				{data.person.name}
 			</a>
 		</header>
+	{/if}
+
+	{#if askEmail}
+		<div class="modal-back" role="presentation">
+			<div class="modal panel" role="dialog" aria-modal="true" aria-labelledby="email-h">
+				<h2 id="email-h">Add your email?</h2>
+				<p class="muted">Get a weekly roundup of new events and a short note on days when something happens. It also lets you reset your own sign-in. You can turn each off in Settings.</p>
+				<form
+					method="POST"
+					action="/settings?/email"
+					class="stack-form"
+					use:enhance={() => async ({ result }) => {
+						if (result.type === 'success') await invalidateAll();
+						else emailErr = result.data?.error ?? 'Something went wrong.';
+					}}
+				>
+					<input type="email" name="email" autocomplete="email" placeholder="you@example.com" required />
+					{#if emailErr}<p class="error" role="alert">{emailErr}</p>{/if}
+					<button class="btn primary">Save email</button>
+				</form>
+				<button type="button" class="btn ghost" onclick={later}>Not now</button>
+			</div>
+		</div>
 	{/if}
 
 	<div class="content">

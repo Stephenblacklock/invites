@@ -1,17 +1,8 @@
 <script>
 	import { enhance } from '$app/forms';
-	let { data } = $props();
+	let { data, form } = $props();
+	const msg = (w) => (form?.where === w ? form : null);
 	let copied = $state(false);
-	let copiedJoin = $state(false);
-	async function copyJoin() {
-		try {
-			await navigator.clipboard.writeText(data.joinLink);
-			copiedJoin = true;
-			setTimeout(() => (copiedJoin = false), 2000);
-		} catch {
-			window.prompt('Copy this link', data.joinLink);
-		}
-	}
 	async function copyFeed() {
 		try {
 			await navigator.clipboard.writeText(data.feed);
@@ -26,6 +17,45 @@
 <svelte:head><title>Invites · Settings</title></svelte:head>
 
 <h1>Settings</h1>
+
+<section class="panel">
+	<h2>You</h2>
+	<form method="POST" action="?/name" use:enhance={() => async ({ update }) => update({ reset: false })} class="stack-form">
+		<label><span>Name (also your username)</span><input name="name" maxlength="30" value={data.profile.name} required /></label>
+		{#if msg('name')?.error}<p class="error" role="alert">{msg('name').error}</p>{:else if msg('name')?.ok}<p class="hint" role="status">{msg('name').ok}</p>{/if}
+		<button class="btn">Save name</button>
+	</form>
+	<form method="POST" action="?/email" use:enhance={() => async ({ update }) => update({ reset: false })} class="stack-form">
+		<label><span>Email <small class="muted">(optional)</small></span><input type="email" name="email" autocomplete="email" value={data.profile.email} /></label>
+		{#if msg('email')?.error}<p class="error" role="alert">{msg('email').error}</p>{:else if msg('email')?.ok}<p class="hint" role="status">{msg('email').ok}</p>{/if}
+		<button class="btn">Save email</button>
+	</form>
+</section>
+
+<section class="panel">
+	<h2>Emails</h2>
+	{#if !data.profile.email}
+		<p class="muted">Add an email above to get these.</p>
+	{/if}
+	<form method="POST" action="?/notify" use:enhance={() => async ({ update }) => update({ reset: false })} class="stack-form">
+		<label class="check"><input type="checkbox" name="weekly" checked={data.profile.weekly} /> <span>Weekly roundup: new events and what's coming up (Sunday evening)</span></label>
+		<label class="check"><input type="checkbox" name="daily" checked={data.profile.daily} /> <span>Daily note, only on days when something happened (joins, votes, comments, spots opening)</span></label>
+		{#if msg('notify')?.ok}<p class="hint" role="status">{msg('notify').ok}</p>{/if}
+		{#if !data.mailOn}<p class="hint">Email sending isn't switched on for this server yet, so nothing will arrive for now.</p>{/if}
+		<button class="btn">Save</button>
+	</form>
+</section>
+
+<section class="panel">
+	<h2>Password</h2>
+	<form method="POST" action="?/password" use:enhance class="stack-form">
+		<label><span>Current password</span><input type="password" name="current" autocomplete="current-password" required /></label>
+		<label><span>New password</span><input type="password" name="password" autocomplete="new-password" minlength="8" required /></label>
+		<label><span>New password again</span><input type="password" name="confirm" autocomplete="new-password" minlength="8" required /></label>
+		{#if msg('password')?.error}<p class="error" role="alert">{msg('password').error}</p>{:else if msg('password')?.ok}<p class="hint" role="status">{msg('password').ok}</p>{/if}
+		<button class="btn">Change password</button>
+	</form>
+</section>
 
 <section class="panel calendar-sync">
 	<h2>Calendar</h2>
@@ -52,17 +82,9 @@
 </section>
 
 <section class="panel">
-	<h2>Your sign-in link</h2>
-	<p class="muted">Open this on another phone or browser to sign in as you, no password needed. It works until an admin makes a new one.</p>
-	<p class="row-btns"><button type="button" class="btn" onclick={copyJoin}>{copiedJoin ? 'Copied' : 'Copy link'}</button></p>
-	<p class="hint">Private: anyone with it can sign in as you.</p>
-</section>
-
-<section class="panel">
 	<h2>Account</h2>
 	<div class="row-btns">
 		{#if data.person?.is_admin}<a class="btn" href="/admin">Manage people</a>{/if}
-		<a class="btn" href="/who">Switch name</a>
 		<form method="POST" action="/logout"><button class="btn ghost">Sign out</button></form>
 	</div>
 </section>

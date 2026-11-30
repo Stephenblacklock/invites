@@ -1,12 +1,15 @@
 import { redirect } from '@sveltejs/kit';
 import { COOKIE, passwordConfigured, readSession } from '#lib/server/auth.js';
+import { startScheduler } from '#lib/server/digest.js';
 import { db, getPerson } from '#lib/server/db.js';
 import { apiError, authenticate } from '#lib/server/api.js';
 
 const PUBLIC_PATHS = new Set(['/login', '/healthz', '/manifest.webmanifest', '/robots.txt', '/service-worker.js']);
 const isAsset = (p) => p.startsWith('/_app/') || p.startsWith('/icon');
-// personal sign-in links: whoever holds the link is that person
-const isJoin = (p) => p.startsWith('/join/');
+// personal invite links, emailed sign-in links and unsubscribe pages work without a session
+const isJoin = (p) => p.startsWith('/join/') || p.startsWith('/login/link/') || p.startsWith('/unsub/');
+
+startScheduler();
 
 function withHeaders(res) {
 	res.headers.set('X-Robots-Tag', 'noindex, nofollow');
@@ -97,9 +100,16 @@ export async function handle({ event, resolve }) {
 		if (wantsJson) return withHeaders(Response.json({ error: 'unauthorised' }, { status: 401 }));
 		redirect(303, '/login');
 	}
-	if (!event.locals.person && path !== '/who' && path !== '/logout') {
-		if (wantsJson) return withHeaders(Response.json({ error: 'choose a name first' }, { status: 401 }));
-		redirect(303, '/who');
+	if (!event.locals.person) {
+		// a cookie that no longer maps to a person (old name-picker session, removed account)
+		event.cookies.delete(COOKIE, { path: '/' });
+		if (wantsJson) return withHeaders(Response.json({ error: 'unauthorised' }, { status: 401 }));
+		redirect(303, '/login');
+	}
+	// people who came in by an invite link still need to pick a password
+	if (!event.locals.person.has_password && path !== '/account/setup' && path !== '/logout') {
+		if (wantsJson) return withHeaders(Response.json({ error: 'finish setting up your account' }, { status: 403 }));
+		redirect(303, '/account/setup');
 	}
 
 	return withHeaders(await resolve(event));

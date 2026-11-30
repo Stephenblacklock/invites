@@ -6,7 +6,9 @@ import { findPersonByName, markInviteUsed, openInvite, personByInviteToken, rede
 export function load({ params }) {
 	if (openInvite(params.token)) return { mode: 'new', name: null };
 	const person = personByInviteToken(params.token);
-	return person ? { mode: 'back', name: person.name } : { mode: 'dead', name: null };
+	if (!person) return { mode: 'dead', name: null };
+	// once someone has a password their link no longer signs in, so a forwarded link is harmless
+	return person.has_password ? { mode: 'account', name: person.name } : { mode: 'back', name: person.name };
 }
 
 export const actions = {
@@ -29,6 +31,7 @@ export const actions = {
 		}
 		const person = personByInviteToken(event.params.token);
 		if (!person) return fail(404, { error: 'This link has been switched off. Ask Stephen for a new one.' });
+		if (person.has_password) return fail(403, { error: 'This account is set up. Sign in with your name and password.' });
 		markInviteUsed(person.id);
 		setSessionCookie(event, person.id, person.sess_epoch);
 		redirect(303, '/');

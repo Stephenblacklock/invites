@@ -32,7 +32,7 @@
 <svelte:head><title>Invites · Admin</title></svelte:head>
 
 <h1>Admin</h1>
-<p class="muted">Each person has a personal link that keeps working until you make a new one. Send it to them once.</p>
+<p class="muted">People sign in with their name or email and their own password. A link only works until they've picked a password. "Reset sign-in" clears their password and makes a fresh link for them to start again.</p>
 {#if form?.error}<p class="error" role="alert">{form.error}</p>{/if}
 
 <section class="panel">
@@ -93,13 +93,16 @@
 				<strong>{p.name}</strong>
 				{#if p.is_admin}<span class="hint"> admin</span>{/if}
 				{#if p.disabled}<span class="hint"> paused</span>{/if}
-				<div class="hint">{p.invite_used_at ? `Joined ${p.invite_used_at.slice(0, 10)}` : 'Link not used yet'}</div>
+				<div class="hint">
+					{p.has_password ? 'Account set up' : p.invite_used_at ? 'Opened the link, no password yet' : 'Link not used yet'}
+					· {p.has_email ? 'email added' : 'no email'}
+				</div>
 			</div>
 			<div class="row-btns">
-				<button type="button" class="btn" onclick={() => copy(p)}>{copied === p.id ? 'Copied' : 'Copy link'}</button>
+				{#if !p.has_password}<button type="button" class="btn" onclick={() => copy(p)}>{copied === p.id ? 'Copied' : 'Copy link'}</button>{/if}
 				<form method="POST" action="?/reset" use:enhance>
 					<input type="hidden" name="id" value={p.id} />
-					<button class="btn ghost" title="Old link stops working and they are signed out">New link</button>
+					<button class="btn ghost" title="Clears their password, signs them out everywhere and makes a new link">Reset sign-in</button>
 				</form>
 				{#if p.id !== data.meId}
 					<form method="POST" action={p.disabled ? '?/resume' : '?/pause'} use:enhance>
@@ -113,14 +116,23 @@
 </ul>
 
 <section class="panel">
-	<h2>Shared password</h2>
+	<h2>Emails</h2>
 	<p class="muted">
-		The shared password {data.passwordLogin ? 'still works as a fallback' : 'is switched off'}. Turn it off once everyone has their link.
+		{data.mailOn ? 'Email sending is on.' : 'Email sending is off: set RESEND_API_KEY and MAIL_FROM on the container.'}
+		People get a daily note only on days something happened, and a weekly roundup on Sunday evening.
 	</p>
-	<form method="POST" action="?/passwordLogin" use:enhance>
-		<input type="hidden" name="on" value={data.passwordLogin ? '0' : '1'} />
-		<button class="btn">{data.passwordLogin ? 'Switch off' : 'Switch on'}</button>
+	<form method="POST" action="?/digestNote" use:enhance={() => async ({ update }) => update({ reset: false })} class="stack-form">
+		<label>
+			<span>Note for the next weekly roundup (a new feature, a heads-up). It goes out once, then clears.</span>
+			<textarea name="note" rows="3" maxlength="600">{data.digestNote}</textarea>
+		</label>
+		<button class="btn">Save note</button>
 	</form>
+	<div class="row-btns">
+		<form method="POST" action="?/sendNow" use:enhance><input type="hidden" name="kind" value="daily" /><button class="btn ghost">Send daily notes now</button></form>
+		<form method="POST" action="?/sendNow" use:enhance><input type="hidden" name="kind" value="weekly" /><button class="btn ghost">Send weekly roundup now</button></form>
+	</div>
+	{#if form?.sent !== undefined}<p class="hint" role="status">{form.sent} email{form.sent === 1 ? '' : 's'} sent.</p>{/if}
 </section>
 
 <style>

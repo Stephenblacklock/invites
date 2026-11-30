@@ -311,3 +311,6 @@ input[type='date'] { min-height: 2.9rem; }
 
 .chip.more { opacity: 0.8; border-style: dashed; }
 .tag-picks { margin: -0.25rem 0 0.75rem; }
+
+.modal-back { position: fixed; inset: 0; background: rgba(28, 26, 23, 0.45); display: grid; place-items: center; padding: 1rem; z-index: 50; }
+.modal { max-width: 26rem; width: 100%; margin: 0; }

@@ -4,31 +4,41 @@ Swipe on events with your friends. Someone adds an event (title, description, pl
 everyone else gets it in a swipe deck. Swipe right and you're in that event's group, where you can
 vote on a day, drop a chat link and sort out logistics. Swipe left and it's gone for you.
 
-Built for a small circle of friends: **personal invite links (shared password as a fallback), no accounts.**
+Built for a small circle of friends: **real accounts (name or email + own password), invite links to join, optional email notifications.**
 
 - SvelteKit 3 (adapter-node) + SQLite (`better-sqlite3`), mobile-first PWA
 - One container, one volume (`/data/invites.db`)
 
 ## How access works
 
-**Personal links (the normal way in).** Every person has their own link, `/join/<secret>`. Opening it shows "Continue as <name>";
-one tap signs that device in (a tap is required so link previews can't use it up). The link keeps working until an admin makes a new
-one, which also signs that person out everywhere. Find your own link in Settings, to sign in on another device.
+**Accounts.** Everyone signs in with their name (the username) or email plus their own password (scrypt-hashed). Nobody can switch into
+someone else's account: there is no name picker and no shared password. Changing your password signs your other devices out.
+Login is rate-limited (5 failed attempts per IP per 15 min, plus a global cap).
 
-**New friends.** On `/admin` make a nameless invite link (optionally labelled), send it, and they open it, type their own name and are in. Choose "One person" or "A group chat" (up to N people, default 15, max 50) to drop one link in a group; admin shows who joined. Revoking a group link stops new joins but keeps the people already in. Each invite expires after 14 days and can be revoked before use ("Copy message" gives a ready-to-send text); afterwards they have their own personal link like everyone else. First visit shows a dismissible welcome panel (how swiping works, keep your link, add to home screen).
+**Joining.** On `/admin` make an invite link (one person, or a group chat of up to 50). They open it, type their name, then pick a password and
+optionally add an email. Links expire after 14 days. On a brand-new install the login page offers to create the first account, which becomes admin.
 
-**Admin.** The person named by `ADMIN_NAME` (default `INVITES_API_PERSON`, then `Stephen`) is admin once they exist. Admins get
-**Manage people** in Settings (`/admin`): copy anyone's link, make a new one, pause or resume them, and switch the shared password on or off.
+**Existing people / personal links.** A person's personal link (`/join/<secret>`) only signs in while they have no password yet: it drops them on
+a "pick a password" page, after which the link just points to the sign-in page. Admin **Reset sign-in** clears someone's password, signs them out
+everywhere and makes a fresh link.
 
-**Shared password (fallback).** Anyone with `INVITES_PASSWORD` can still pick or add a name, until an admin switches it off on `/admin`.
-That path is trust-based. Changing `INVITES_PASSWORD` signs everybody out. Login is rate-limited (5 failed attempts per IP per 15 min,
-plus a global cap), and the app refuses to serve anything until a password of at least 8 characters is set.
+**Email sign-in link.** If email sending is configured, the login page has "Email me a sign-in link" (one-use, 15 minutes). It doubles as password reset.
+
+**Email notifications** (optional, per person, turned on by adding an email): a **daily note** only on days something happened (someone joined or
+left, a go-ahead number was reached, a waiting-list spot opened, date votes, comments), sent from 08:00 London time; and a **weekly roundup** on Sunday
+evening with new events you haven't swiped on, what's coming up for you, and an optional admin note (set on `/admin`, goes out once). Both can be switched
+off in Settings or with the one-tap unsubscribe link in every email. Anyone without an email is asked for one with a popup each time they open the app.
+Mail is sent through Resend (`RESEND_API_KEY`, `MAIL_FROM`); without them everything else works and the email options say so.
+
+**Admin.** The first account, or the person named by `ADMIN_NAME` (default `INVITES_API_PERSON`, then `Stephen`) while nobody is admin yet.
+Admins get **Manage people** in Settings (`/admin`): invites, reset or pause people, main tags, the weekly note, and "send now" buttons for the emails.
 
 ## Configuration
 
 | Variable | Required | Notes |
 |---|---|---|
-| `INVITES_PASSWORD` | yes | Shared password, 8+ characters |
+| `INVITES_PASSWORD` | yes | No longer a login: a server secret (8+ characters) mixed into session signing. Changing it signs everybody out |
+| `RESEND_API_KEY`, `MAIL_FROM` | no | Turn on email (sign-in links, daily note, weekly roundup). `MAIL_FROM` must be on a domain verified in Resend, e.g. `Invites <invites@blacklocks.uk>` |
 | `ADMIN_NAME` | no | Who is admin (first match by name, only used while nobody is admin yet). Defaults to `INVITES_API_PERSON`, then `Stephen` |
 | `ORIGIN` | yes (behind a proxy) | Public URL, e.g. `https://invites.blacklocks.uk`. Needed for SvelteKit's form CSRF check |
 | `DB_PATH` | no | Defaults to `/data/invites.db` in the image |
@@ -74,8 +84,8 @@ Build and run the production server, then run the end-to-end smoke test against 
 
 ```sh
 npm run build
-INVITES_PASSWORD=test-password-123 ORIGIN=http://localhost:3100 PORT=3100 DB_PATH=/tmp/invites-test.db node build &
-BASE=http://localhost:3100 INVITES_PASSWORD=test-password-123 npm run smoke
+INVITES_PASSWORD=test-password-123 MAIL_TEST_FILE=/tmp/mail.jsonl ORIGIN=http://localhost:3100 PORT=3100 DB_PATH=/tmp/invites-test.db node build &
+BASE=http://localhost:3100 MAIL_TEST_FILE=/tmp/mail.jsonl npm run smoke
 ```
 
 Run the smoke test against a fresh database each time (it trips the login rate limiter on purpose).
@@ -92,7 +102,7 @@ Notes:
 - **Clubs:** a club groups one kind of event (movie club, gigs). Anyone can start or join one and see who else is in it. Events
   can belong to a club, but they stay open to everyone, club member or not.
 - **Prices:** rows per venue or ticket type, each optionally an estimate (`~`). Cards show the range.
-- **Settings** (your name, top right): calendar feed, travel stations, switch name, sign out.
+- **Settings** (your name, top right): profile (name, email, password), email choices, calendar feed, travel stations, sign out.
 
 - **TBC price and date:** tick "Price to be confirmed" / "Date to be confirmed" on the event form (or `price_tbd` / `date_tbd` in the API). A TBC price shows as "Price TBC" and drops price rows; a TBC date keeps its start date as a rough placeholder (still needed for sorting), shows as "Date TBC", and stays out of calendar feeds until a poll date is picked.
 - **Anytime events:** tick "No date yet" for things like a museum trip. No dates are needed; the card says "Anytime", it never expires, stays out of calendars, and sorts after dated events. The creator gives it a date later by editing it (or `anytime: false` + `start_date` in the API). Optional **go ahead at N** shows "2 of 4 keen" and "Enough keen" once reached. Internally the start date is the sentinel `9999-12-31`.

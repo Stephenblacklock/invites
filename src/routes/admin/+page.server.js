@@ -1,5 +1,7 @@
 import { error, fail } from '@sveltejs/kit';
 import { parseTagList } from '#lib/validate.js';
+import { runDaily, runWeekly } from '#lib/server/digest.js';
+import { mailConfigured } from '#lib/server/mail.js';
 import {
 	createInvite,
 	getPerson,
@@ -9,7 +11,7 @@ import {
 	tagCounts,
 	revokeInvite,
 	listPeopleAdmin,
-	passwordLoginOn,
+	getMeta,
 	resetInviteToken,
 	setDisabled,
 	setMeta
@@ -28,7 +30,8 @@ export function load({ locals, url }) {
 		invites: listInvites().filter((i) => !i.revoked),
 		primaryTags: listPrimaryTags(),
 		tagsInUse: tagCounts().slice(0, 30),
-		passwordLogin: passwordLoginOn(),
+		mailOn: mailConfigured(),
+		digestNote: getMeta('digest_note') ?? '',
 		meId: locals.person.id
 	};
 }
@@ -75,9 +78,15 @@ export const actions = {
 		const fd = await event.request.formData();
 		revokeInvite(Number(fd.get('id')));
 	},
-	passwordLogin: async (event) => {
+	digestNote: async (event) => {
 		admin(event.locals);
 		const fd = await event.request.formData();
-		setMeta('password_login', fd.get('on') === '1' ? 'on' : 'off');
+		setMeta('digest_note', (fd.get('note') ?? '').toString().trim().slice(0, 600));
+	},
+	sendNow: async (event) => {
+		admin(event.locals);
+		const fd = await event.request.formData();
+		const sent = fd.get('kind') === 'weekly' ? await runWeekly({ force: true }) : await runDaily({ force: true });
+		return { sent };
 	}
 };

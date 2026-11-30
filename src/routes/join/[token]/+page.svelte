@@ -26,8 +26,11 @@
 		</form>
 		{#if form?.error}<p class="error" role="alert">{form.error}</p>{/if}
 		<p class="hint">Not {data.name}? Don't tap this, it's their personal link.</p>
+	{:else if data.mode === 'account'}
+		<p class="muted">{data.name}'s account is already set up.</p>
+		<p><a class="btn primary" href="/login">Sign in</a></p>
 	{:else}
 		<p class="error" role="alert">This link isn't valid any more. Ask Stephen for a new one.</p>
-		<p><a class="btn" href="/login">Sign in with the password</a></p>
+		<p><a class="btn" href="/login">Sign in</a></p>
 	{/if}
 </main>

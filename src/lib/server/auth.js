@@ -58,9 +58,21 @@ export function readSession(token) {
 	return { pid: id || null, epoch };
 }
 
-export function checkPassword(input) {
-	const h = (s) => crypto.createHash('sha256').update(s).digest();
-	return crypto.timingSafeEqual(h(String(input ?? '')), h(password()));
+// ------------------------------------------------------------ personal passwords (scrypt)
+export const MIN_USER_PASSWORD = 8;
+export function hashPassword(pw) {
+	const salt = crypto.randomBytes(16);
+	const hash = crypto.scryptSync(String(pw), salt, 64);
+	return `scrypt$${salt.toString('base64')}$${hash.toString('base64')}`;
+}
+const DUMMY = hashPassword('not-a-real-password');
+/** Checks against a dummy hash when there is none, so an unknown name takes as long as a wrong password. */
+export function verifyPassword(pw, stored) {
+	const [alg, s, h] = String(stored || DUMMY).split('$');
+	if (alg !== 'scrypt' || !s || !h) return false;
+	const want = Buffer.from(h, 'base64');
+	const got = crypto.scryptSync(String(pw ?? ''), Buffer.from(s, 'base64'), want.length);
+	return crypto.timingSafeEqual(got, want) && !!stored;
 }
 
 // ------------------------------------------------------------ rate limiting
