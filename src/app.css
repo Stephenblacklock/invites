@@ -314,3 +314,15 @@ input[type='date'] { min-height: 2.9rem; }
 
 .modal-back { position: fixed; inset: 0; background: rgba(28, 26, 23, 0.45); display: grid; place-items: center; padding: 1rem; z-index: 50; }
 .modal { max-width: 26rem; width: 100%; margin: 0; }
+
+/* share-preview page (public, one card) */
+.share-page { max-width: 420px; margin: 0 auto; padding: 1rem 0 2rem; text-align: center; }
+.share-from { color: var(--muted); margin: 0.5rem 0 0.75rem; }
+.share-deck .card.top { cursor: default; touch-action: auto; }
+.actions form { display: contents; }
+.actions a.round { text-decoration: none; }
+.share-box { display: flex; gap: 0.5rem; align-items: center; margin: 0.5rem 0; }
+.share-box input { flex: 1; min-width: 0; }
+.rate-opts { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0.5rem 0; }
+.rate-opt { flex: 1 1 auto; }
+.rate-opt.on { background: var(--accent); color: var(--accent-ink); border-color: transparent; }

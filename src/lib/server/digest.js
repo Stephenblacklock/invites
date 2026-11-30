@@ -1,5 +1,5 @@
 import { appOrigin, mailConfigured, sendMail } from './mail.js';
-import { db, getMeta, setMeta, unsubToken } from './db.js';
+import { db, getMeta, queueReviewPrompts, setMeta, unsubToken } from './db.js';
 import { fmtDate } from '../format.js';
 
 // London wall-clock parts, so "8am" and "Sunday evening" mean what people expect all year.
@@ -24,6 +24,7 @@ const people = (col, last) =>
 export async function runDaily({ force = false, now = new Date() } = {}) {
 	const t = londonNow(now);
 	if (!force && t.hour < 8) return 0;
+	queueReviewPrompts(t.date);
 	let sent = 0;
 	for (const p of people('notify_daily', 'last_daily')) {
 		if (!force && p.last === t.date) continue;

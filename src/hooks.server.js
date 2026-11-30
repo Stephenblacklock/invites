@@ -7,7 +7,7 @@ import { apiError, authenticate } from '#lib/server/api.js';
 const PUBLIC_PATHS = new Set(['/login', '/healthz', '/manifest.webmanifest', '/robots.txt', '/service-worker.js']);
 const isAsset = (p) => p.startsWith('/_app/') || p.startsWith('/icon');
 // personal invite links, emailed sign-in links and unsubscribe pages work without a session
-const isJoin = (p) => p.startsWith('/join/') || p.startsWith('/login/link/') || p.startsWith('/unsub/');
+const isJoin = (p) => p.startsWith('/join/') || p.startsWith('/s/') || p.startsWith('/login/link/') || p.startsWith('/unsub/');
 
 startScheduler();
 

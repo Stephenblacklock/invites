@@ -18,6 +18,15 @@ Login is rate-limited (5 failed attempts per IP per 15 min, plus a global cap).
 **Joining.** On `/admin` make an invite link (one person, or a group chat of up to 50). They open it, type their name, then pick a password and
 optionally add an email. Links expire after 14 days. On a brand-new install the login page offers to create the first account, which becomes admin.
 
+**Share previews.** Any member can tap "Get a share link" on an event. A stranger opening `/s/<secret>` sees that one event as a card (no names,
+no chat link). Interested leads to account creation (name, then password) and they land on the event already keen; Not for me counts as a pass for
+the sharer and offers "take a look at more", which makes an account without marking them keen. A link holds 5 people, lasts 14 days, closes if the
+event is locked, and the member can switch it off. The sharer is told (daily brief) when someone joins through it.
+
+**Ratings.** Once an event has happened (or, for a run of dates, started), people who were in can score it 1 meh / 2 good / 3 loved it, or say
+they didn't go (kept out of the average). Ratings are anonymous: the average only shows once two people have rated, and the daily brief asks
+once for people who haven't.
+
 **Existing people / personal links.** A person's personal link (`/join/<secret>`) only signs in while they have no password yet: it drops them on
 a "pick a password" page, after which the link just points to the sign-in page. Admin **Reset sign-in** clears someone's password, signs them out
 everywhere and makes a fresh link.

@@ -2,6 +2,7 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import { removeImage } from '#lib/server/images.js';
 import { cleanLink, isValidDate } from '#lib/validate.js';
 import { isRange } from '#lib/format.js';
+import { appOrigin } from '#lib/server/mail.js';
 import {
 	addComment,
 	addOption,
@@ -9,8 +10,16 @@ import {
 	deleteComment,
 	deleteEvent,
 	deleteOption,
+	canReview,
+	clearReview,
 	getEvent,
 	getOption,
+	getReview,
+	reviewOpen,
+	revokeShare,
+	setReview,
+	shareStats,
+	shareToken,
 	getSwipe,
 	joinBlocked,
 	listPeople,
@@ -49,6 +58,8 @@ export function load({ params, locals }) {
 		people: event.created_by === me ? listPeople() : [],
 		counts: event.created_by === me ? responseCounts(event.id) : null,
 		blocked: joinBlocked(me, event),
+		share: shareStats(event.id, me),
+		review: { open: reviewOpen(event, todayISO()), can: canReview(me, event), mine: getReview(event.id, me) },
 		me
 	};
 }
@@ -65,6 +76,27 @@ export const actions = {
 		const event = load_event(params);
 		if (joinBlocked(locals.person.id, event)) return fail(409, { where: 'join', error: 'This event is locked.' });
 		setSwipe(locals.person.id, event.id, 'interested');
+	},
+	// a member's own preview link for this event: reused while it's live, capped places, switch-off-able
+	share: ({ params, locals }) => {
+		const event = load_event(params);
+		if (event.locked) return fail(409, { where: 'share', error: 'Locked events can’t be shared.' });
+		if ((event.end_date || event.start_date) < todayISO() && !event.anytime) return fail(409, { where: 'share', error: 'That one has already happened.' });
+		return { where: 'share', link: `${appOrigin()}/s/${shareToken(event.id, locals.person.id, event.title)}` };
+	},
+	unshare: ({ params, locals }) => {
+		revokeShare(load_event(params).id, locals.person.id);
+	},
+	rate: async ({ params, locals, request }) => {
+		const event = load_event(params);
+		if (!reviewOpen(event, todayISO())) return fail(409, { where: 'rate', error: 'Ratings open once it has happened.' });
+		if (!canReview(locals.person.id, event)) return fail(403, { where: 'rate', error: 'Only people who were in can rate it.' });
+		const score = Number((await request.formData()).get('score'));
+		if (!Number.isInteger(score) || score < 0 || score > 3) return fail(400, { where: 'rate', error: 'Pick a rating.' });
+		setReview(event.id, locals.person.id, score);
+	},
+	unrate: ({ params, locals }) => {
+		clearReview(load_event(params).id, locals.person.id);
 	},
 	lock: async ({ params, locals, request }) => {
 		const event = load_event(params);

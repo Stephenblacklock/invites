@@ -46,6 +46,7 @@ export function shapeEvent(e, url) {
 		min_people: e.min_people ?? null,
 		locked: !!e.locked,
 		lock_note: e.lock_note ?? null,
+		rating: e.rating ?? null,
 		held_spots: (e.reservations ?? []).map((v) => ({ person: v.person, note: v.note || null, taken: v.taken })),
 		end_date: e.end_date,
 		chat_link: e.chat_link,

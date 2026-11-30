@@ -28,6 +28,7 @@ const event = {
 		unseen_count: { type: 'integer', description: 'Only in get_event, and only for the creator: active people who have not swiped on it yet' },
 		locked: { type: 'boolean', description: 'Organiser has locked the event: hidden from the deck for people who have not joined; only people a spot is held for can still join' },
 		lock_note: { type: 'string', nullable: true },
+		rating: { type: 'object', nullable: true, properties: { average: { type: 'number' }, count: { type: 'integer' } }, description: 'Anonymous post-event rating (1-3). Null until two people have rated it' },
 		held_spots: { type: 'array', items: { type: 'object', properties: { person: { type: 'string', nullable: true }, note: { type: 'string', nullable: true }, taken: { type: 'boolean' } } }, description: 'Spots the organiser is holding; person is set when held for someone on the app' },
 		price_tbd: { type: 'boolean', description: 'True when the price is still to be confirmed (there are no price rows then)' },
 		date_tbd: { type: 'boolean', description: 'True when the date is still to be confirmed; start_date is then only a rough placeholder' },

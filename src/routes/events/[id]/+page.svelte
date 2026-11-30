@@ -17,6 +17,13 @@
 	const best = $derived(Math.max(0, ...data.options.map((o) => o.voters.length)));
 	const err = (where) => (form?.where === where ? form.error : null);
 
+	let copied = $state(false);
+	const canNativeShare = typeof navigator !== 'undefined' && !!navigator.share;
+	async function copyShare(link) {
+		try { await navigator.clipboard.writeText(link); copied = true; setTimeout(() => (copied = false), 2000); } catch { /* select the box instead */ }
+	}
+	const nativeShare = (link) => navigator.share({ title: ev.title, text: `${ev.title}: take a look`, url: link }).catch(() => {});
+
 	let trip = $state({ loading: true, hasStations: true, rows: [] });
 	onMount(async () => {
 		if (!ev.location) return (trip = { loading: false, hasStations: true, rows: [] });
@@ -286,6 +293,52 @@
 		{/if}
 		{#if err('poll')}<p class="error">{err('poll')}</p>{/if}
 	</section>
+{/if}
+
+{#if !finished && !ev.locked}
+	<section class="panel">
+		<h2>Share a preview</h2>
+		<p class="hint">Send a friend a link: they see this event as a card, and if they're keen they can make an account. It holds up to 5 people and runs out after 14 days.</p>
+		{#if form?.where === 'share' && form.link}
+			<div class="share-box">
+				<input readonly value={form.link} onfocus={(e) => e.currentTarget.select()} aria-label="Share link" />
+				<button type="button" class="btn" onclick={() => copyShare(form.link)}>{copied ? 'Copied' : 'Copy'}</button>
+			</div>
+			{#if canNativeShare}<button type="button" class="btn ghost" onclick={() => nativeShare(form.link)}>Share…</button>{/if}
+		{:else}
+			<form method="POST" action="?/share" use:enhance={() => async ({ update }) => update({ reset: false })}>
+				<button class="btn">Get a share link</button>
+			</form>
+		{/if}
+		{#if err('share')}<p class="error" role="alert">{err('share')}</p>{/if}
+		{#if data.share.joined || data.share.passes}
+			<p class="small muted">{data.share.joined} joined through your link{data.share.passes ? `, ${data.share.passes} passed` : ''}{data.share.left ? `, ${data.share.left} places left` : ''}.</p>
+		{/if}
+		{#if data.share.active}
+			<form method="POST" action="?/unshare" use:enhance><button class="btn ghost small">Switch my link off</button></form>
+		{/if}
+	</section>
+{/if}
+
+{#if data.review.open && data.review.can}
+	<section class="panel">
+		<h2>How was it?</h2>
+		<p class="hint">Anonymous. Only the average shows, once two people have rated it.</p>
+		<form method="POST" action="?/rate" use:enhance={() => async ({ update }) => update({ reset: false })}>
+			<div class="rate-opts">
+				{#each [[1, '1 · Meh'], [2, '2 · Good'], [3, '3 · Loved it'], [0, "Didn't go"]] as [n, label] (n)}
+					<button name="score" value={n} class="btn rate-opt" class:on={data.review.mine === n} aria-pressed={data.review.mine === n}>{label}</button>
+				{/each}
+			</div>
+		</form>
+		{#if err('rate')}<p class="error" role="alert">{err('rate')}</p>{/if}
+		{#if data.review.mine !== null}
+			<form method="POST" action="?/unrate" use:enhance><button class="btn ghost small">Clear my answer</button></form>
+		{/if}
+	</section>
+{/if}
+{#if ev.rating}
+	<p class="center-link muted">Rated {ev.rating.average} / 3 by {ev.rating.count} people</p>
 {/if}
 
 <section class="panel">

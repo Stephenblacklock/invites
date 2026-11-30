@@ -193,7 +193,19 @@ const MIGRATIONS = [
 		created_at TEXT NOT NULL DEFAULT (datetime('now')),
 		sent_at TEXT
 	);
-	CREATE INDEX notification_pending ON notification (person_id, sent_at);`
+	CREATE INDEX notification_pending ON notification (person_id, sent_at);`,
+	// v18: share-preview links (an invite tied to one event and the member who shared it) and anonymous post-event ratings (score 0 = didn't go)
+	`ALTER TABLE invite ADD COLUMN event_id INTEGER REFERENCES event(id) ON DELETE CASCADE;
+	ALTER TABLE invite ADD COLUMN shared_by INTEGER REFERENCES person(id) ON DELETE SET NULL;
+	ALTER TABLE invite ADD COLUMN passes INTEGER NOT NULL DEFAULT 0;
+	CREATE INDEX invite_event ON invite (event_id);
+	CREATE TABLE event_review (
+		event_id INTEGER NOT NULL REFERENCES event(id) ON DELETE CASCADE,
+		person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+		score INTEGER NOT NULL CHECK (score BETWEEN 0 AND 3),
+		created_at TEXT NOT NULL DEFAULT (datetime('now')),
+		PRIMARY KEY (event_id, person_id)
+	);`
 ];
 
 let _db;
@@ -400,7 +412,7 @@ const INVITE_LIVE = "revoked = 0 AND uses < max_uses AND created_at > datetime('
 /** An invite that can still be used (not revoked, not full, under 14 days old), or null. */
 export function openInvite(token) {
 	if (!token || token.length < 16) return null;
-	return db().prepare(`SELECT id, token, note FROM invite WHERE token = ? AND ${INVITE_LIVE}`).get(token) ?? null;
+	return db().prepare(`SELECT id, token, note, event_id, shared_by FROM invite WHERE token = ? AND ${INVITE_LIVE}`).get(token) ?? null;
 }
 export function listInvites() {
 	return db()
@@ -424,6 +436,93 @@ export function redeemInvite(inviteId, name) {
 		markInviteUsed(personId);
 		return personId;
 	})();
+}
+
+// ---------------------------------------------------------------- share-preview links
+const SHARE_USES = 5;
+/** The member's live share link for an event (made on first use, reused after), as a token. */
+export function shareToken(eventId, personId, title) {
+	const d = db();
+	const row = d
+		.prepare(`SELECT token FROM invite WHERE event_id = ? AND shared_by = ? AND ${INVITE_LIVE} ORDER BY id DESC LIMIT 1`)
+		.get(eventId, personId);
+	if (row) return row.token;
+	const token = crypto.randomBytes(24).toString('base64url');
+	d.prepare('INSERT INTO invite (token, note, max_uses, event_id, shared_by) VALUES (?, ?, ?, ?, ?)').run(token, (title ?? '').slice(0, 40), SHARE_USES, eventId, personId);
+	return token;
+}
+/** How a member's links for an event are doing: opened-and-passed, joined and places left. */
+export function shareStats(eventId, personId) {
+	const r = db()
+		.prepare(`SELECT COALESCE(SUM(uses), 0) AS joined, COALESCE(SUM(passes), 0) AS passes, COUNT(*) AS links,
+			COALESCE(SUM(CASE WHEN ${INVITE_LIVE} THEN max_uses - uses ELSE 0 END), 0) AS left
+			FROM invite WHERE event_id = ? AND shared_by = ? AND revoked = 0`)
+		.get(eventId, personId);
+	return { joined: r.joined, passes: r.passes, left: r.left, active: r.links > 0 && r.left > 0 };
+}
+export function revokeShare(eventId, personId) {
+	db().prepare('UPDATE invite SET revoked = 1 WHERE event_id = ? AND shared_by = ?').run(eventId, personId);
+}
+/** A share link someone can still look at (not revoked, under 14 days old, event still there). `full` = no places left to join. */
+export function shareView(token) {
+	if (!token || token.length < 16) return null;
+	const r = db()
+		.prepare(`SELECT i.id, i.token, i.event_id, i.shared_by, (i.uses >= i.max_uses) AS full, p.name AS sharer
+			FROM invite i LEFT JOIN person p ON p.id = i.shared_by
+			WHERE i.token = ? AND i.event_id IS NOT NULL AND i.revoked = 0 AND i.created_at > datetime('now', '-14 days')`)
+		.get(token);
+	return r ? { ...r, full: !!r.full } : null;
+}
+export function recordSharePass(inviteId) {
+	db().prepare('UPDATE invite SET passes = passes + 1 WHERE id = ?').run(inviteId);
+}
+/** Redeem a share link: make the account and, if they said yes, mark them keen. The sharer hears about it. */
+export function redeemShare(invite, name, interested) {
+	return db().transaction(() => {
+		const personId = redeemInvite(invite.id, name);
+		const ev = getEvent(invite.event_id);
+		const keen = interested && ev && !joinBlocked(personId, ev);
+		if (keen) setSwipe(personId, ev.id, 'interested');
+		if (invite.shared_by && ev) notify(invite.shared_by, 'join', ev.id, `${name} joined through your link${keen ? ` and is keen on ${ev.title}` : ''}`);
+		return personId;
+	})();
+}
+
+// ---------------------------------------------------------------- post-event ratings (anonymous; score 0 = didn't go)
+/** Ratings open the day after a one-day event; for a run of dates, from its first day (rating it says you went). */
+export function reviewOpen(ev, today) {
+	if (ev.anytime || ev.date_tbd) return false;
+	return ev.end_date ? ev.start_date <= today : ev.start_date < today;
+}
+export function canReview(personId, ev) {
+	return ev.interested.some((p) => p.id === personId) || ev.reservations.some((v) => v.person_id === personId);
+}
+export function getReview(eventId, personId) {
+	const r = db().prepare('SELECT score FROM event_review WHERE event_id = ? AND person_id = ?').get(eventId, personId);
+	return r ? r.score : null;
+}
+export function setReview(eventId, personId, score) {
+	db()
+		.prepare(`INSERT INTO event_review (event_id, person_id, score) VALUES (?, ?, ?)
+			ON CONFLICT(event_id, person_id) DO UPDATE SET score = excluded.score, created_at = datetime('now')`)
+		.run(eventId, personId, score);
+}
+export function clearReview(eventId, personId) {
+	db().prepare('DELETE FROM event_review WHERE event_id = ? AND person_id = ?').run(eventId, personId);
+}
+/** Queue a "how was it?" nudge for people who were in an event that finished in the last 3 days. Once each. */
+export function queueReviewPrompts(today) {
+	const d = db();
+	const rows = d
+		.prepare(
+			`SELECT e.id, e.title, s.person_id FROM event e JOIN swipe s ON s.event_id = e.id AND s.decision = 'interested'
+			 WHERE e.anytime = 0 AND e.date_tbd = 0 AND COALESCE(e.end_date, e.start_date) < ? AND COALESCE(e.end_date, e.start_date) >= date(?, '-3 days')
+			   AND NOT EXISTS (SELECT 1 FROM event_review r WHERE r.event_id = e.id AND r.person_id = s.person_id)
+			   AND NOT EXISTS (SELECT 1 FROM notification n WHERE n.event_id = e.id AND n.person_id = s.person_id AND n.kind = 'rate')`
+		)
+		.all(today, today);
+	for (const r of rows) notify(r.person_id, 'rate', r.id, `How was ${r.title}? Rate it: 1 meh, 2 good, 3 loved it, or say you didn't go`);
+	return rows.length;
 }
 
 // ---------------------------------------------------------------- primary tags
@@ -544,6 +643,11 @@ function hydrate(rows) {
 		if (!resByEvent.has(rv.event_id)) resByEvent.set(rv.event_id, []);
 		resByEvent.get(rv.event_id).push(rv);
 	}
+	const ratings = new Map();
+	for (const rv of db()
+		.prepare(`SELECT event_id, COUNT(*) AS n, AVG(score) AS avg FROM event_review WHERE score > 0 AND event_id IN (${marks}) GROUP BY event_id`)
+		.all(...ids))
+		ratings.set(rv.event_id, rv);
 	return rows.map((r) => {
 		// with a limit, the first people to say they're keen get the spots and the rest wait in order.
 		// Held spots come off the top; someone a spot is held for goes straight in when they say they're keen.
@@ -567,7 +671,9 @@ function hydrate(rows) {
 			waiting_count: interested.length - going,
 			reservations,
 			held_count: reservations.filter((v) => !v.taken).length,
-			booker_name: bookers.get(r.booker_id) ?? null
+			booker_name: bookers.get(r.booker_id) ?? null,
+			// anonymous: nothing shows until two people have scored it, so one rating can't be traced to a person
+			rating: ratings.get(r.id)?.n >= 2 ? { average: Math.round(ratings.get(r.id).avg * 10) / 10, count: ratings.get(r.id).n } : null
 		};
 	});
 }

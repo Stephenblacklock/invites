@@ -4,7 +4,9 @@ import { findPersonByName, markInviteUsed, openInvite, personByInviteToken, rede
 
 // GET only shows what the link is for; signing in needs a tap (POST) so link previews and scanners don't use it up.
 export function load({ params }) {
-	if (openInvite(params.token)) return { mode: 'new', name: null };
+	const inv = openInvite(params.token);
+	if (inv?.event_id) redirect(303, `/s/${params.token}`);
+	if (inv) return { mode: 'new', name: null };
 	const person = personByInviteToken(params.token);
 	if (!person) return { mode: 'dead', name: null };
 	// once someone has a password their link no longer signs in, so a forwarded link is harmless
@@ -14,6 +16,7 @@ export function load({ params }) {
 export const actions = {
 	default: async (event) => {
 		const invite = openInvite(event.params.token);
+		if (invite?.event_id) redirect(303, `/s/${event.params.token}`);
 		if (invite) {
 			const fd = await event.request.formData();
 			const name = (fd.get('name') ?? '').toString().trim().replace(/\s+/g, ' ');

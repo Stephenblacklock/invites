@@ -1211,5 +1211,126 @@ ok((await alice.req(evPath)).status === 404, 'deleted event is 404');
 	ok(!mails().slice(w1).some((m) => m.to === 'hana@example.com'), 'turning both off stops her emails');
 }
 
+// ------------------------------------------------------------ share-preview links + anonymous ratings
+{
+	const fs = await import('node:fs');
+	const { default: Database } = await import('better-sqlite3');
+	const sdb = new Database(process.env.DB_PATH ?? '/tmp/smokedata/invites.db');
+	const MAIL = process.env.MAIL_TEST_FILE;
+	const mails = () => (fs.existsSync(MAIL) ? fs.readFileSync(MAIL, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+	const html = async (r) => await r.text();
+	const mk = async (name, ip) => {
+		const c = new Client(ip);
+		await signUp(c, name);
+		return c;
+	};
+	const sam = await mk('Sam', '10.0.15.1'), tia = await mk('Tia', '10.0.15.2'), uma = await mk('Uma', '10.0.15.3');
+	await sam.post('/settings?/email', { email: 'sam@example.com' });
+	await tia.post('/settings?/email', { email: 'tia@example.com' });
+	const make = async (c, title, days) => Number(loc(await c.post('/events/new', { title, start_date: addDays(days), location: 'Somewhere', description: 'A lovely thing' })).split('/').pop());
+
+	// --- share
+	const eid = await make(sam, 'Shareable Picnic', 8);
+	const sh = await html(await tia.post('/events/' + eid + '?/share', {}));
+	const tok = sh.match(/\/s\/([A-Za-z0-9_-]{20,})/)?.[1];
+	ok(!!tok, 'any member can get a share link');
+	const sh2 = await html(await tia.post('/events/' + eid + '?/share', {}));
+	ok(sh2.includes('/s/' + tok), 'asking again reuses the same live link');
+	const anon = new Client('10.0.15.10');
+	const view = await anon.req('/s/' + tok);
+	const vt = await view.text();
+	ok(view.status === 200 && vt.includes('Shareable Picnic') && vt.includes('Tia') && vt.includes('thought you'), 'a stranger sees the event as a card, credited to the sharer');
+	ok(!vt.includes('Sam'), 'the card does not name other members');
+	ok((await anon.req('/')).status === 303, 'viewing a preview does not sign anyone in');
+	ok((await html(await anon.req('/s/not-a-real-token-at-all-xx'))).includes('isn’t valid') || (await html(await anon.req('/s/not-a-real-token-at-all-xx'))).includes("isn't valid"), 'a bad link says so');
+	ok((await tia.req('/s/' + tok)).status === 303, 'a signed-in member opening it goes to the event');
+
+	// no: counted, then offered a way in
+	const passer = new Client('10.0.15.11');
+	const ps = await passer.post('/s/' + tok + '?/pass', {});
+	ok(ps.status === 303 && loc(ps).includes('step=passed'), 'not for me leads to the thanks page');
+	ok((await html(await passer.req('/s/' + tok + '?step=passed'))).includes('Take a look at more'), 'which offers to look at more');
+	ok((await html(await tia.req('/events/' + eid))).includes('1 passed'), 'the sharer sees how many passed');
+
+	// no, then join anyway: account but not keen
+	const nosy = new Client('10.0.15.12');
+	ok((await html(await nosy.req('/s/' + tok + '?step=join'))).includes('Your name'), 'the join-anyway page asks for a name');
+	const j1 = await nosy.post('/s/' + tok + '?/join', { name: 'Vic', keen: '0' });
+	ok(j1.status === 303 && loc(j1).startsWith('/account/setup'), 'joining anyway makes an account and asks for a password');
+	await nosy.post('/account/setup?next=/events/' + eid, { password: PW('Vic'), confirm: PW('Vic') });
+	ok(!(await html(await tia.req('/events/' + eid))).includes('Vic'), 'someone who passed and joined anyway is not marked keen');
+
+	// yes: account and keen
+	const yes = new Client('10.0.15.13');
+	ok((await html(await yes.req('/s/' + tok + '?step=yes'))).includes('counted in'), 'saying yes asks for account creation');
+	ok((await yes.post('/s/' + tok + '?/join', { name: 'Vic', keen: '1' })).status === 400, 'a taken name is refused');
+	const j2 = await yes.post('/s/' + tok + '?/join', { name: 'Wes', keen: '1' });
+	ok(j2.status === 303 && loc(j2) === '/account/setup?next=/events/' + eid, 'yes goes to account setup, then back to the event');
+	const fin = await yes.post('/account/setup?next=/events/' + eid, { password: PW('Wes'), confirm: PW('Wes') });
+	ok(fin.status === 303 && loc(fin) === '/events/' + eid, 'after choosing a password they land on the event');
+	ok((await html(await yes.req('/events/' + eid))).includes('Wes'), 'and are in the keen list');
+	ok((await html(await tia.req('/events/' + eid))).includes('2 joined through your link'), 'the sharer sees how many joined');
+	ok((await html(await alice.req('/admin'))).includes('Wes'), 'admin sees who came in through the link');
+	// sharer is told
+	await alice.post('/admin?/sendNow', { kind: 'daily' });
+	ok(mails().some((m) => m.to === 'tia@example.com' && m.text.includes('Wes joined through your link and is keen on Shareable Picnic')), 'the sharer is emailed that someone joined and is keen');
+
+	// switching off
+	await tia.post('/events/' + eid + '?/unshare', {});
+	ok((await html(await new Client('10.0.15.14').req('/s/' + tok))).includes('valid'), 'a switched-off link stops working');
+	const eid2 = await make(sam, 'Locked Picnic', 9);
+	const t2 = (await html(await tia.post('/events/' + eid2 + '?/share', {}))).match(/\/s\/([A-Za-z0-9_-]{20,})/)?.[1];
+	await sam.post('/events/' + eid2 + '?/lock', { note: 'Full' });
+	ok((await html(await new Client('10.0.15.15').req('/s/' + t2))).includes('isn’t taking more') || (await html(await new Client('10.0.15.15').req('/s/' + t2))).includes("isn't taking more"), 'locking an event closes its share links');
+	ok((await tia.post('/events/' + eid2 + '?/share', {})).status === 409 || !(await html(await tia.post('/events/' + eid2 + '?/share', {}))).includes('/s/'), 'a locked event cannot be shared');
+	// capacity of 5 places
+	const eid3 = await make(sam, 'Busy Picnic', 10);
+	const t3 = (await html(await tia.post('/events/' + eid3 + '?/share', {}))).match(/\/s\/([A-Za-z0-9_-]{20,})/)?.[1];
+	for (let i = 0; i < 5; i++) await new Client('10.0.15.2' + i).post('/s/' + t3 + '?/join', { name: 'Guest' + i, keen: '0' });
+	const sixth = await new Client('10.0.15.30').post('/s/' + t3 + '?/join', { name: 'Guest9', keen: '0' });
+	ok(sixth.status === 409, 'a share link holds 5 people');
+
+	// --- ratings
+	const rid = await make(sam, 'Ratable Night', 5);
+	await tia.req('/api/swipe', { method: 'POST', json: { eventId: rid, decision: 'interested' } });
+	await uma.req('/api/swipe', { method: 'POST', json: { eventId: rid, decision: 'interested' } });
+	ok(!(await html(await tia.req('/events/' + rid))).includes('How was it?'), 'no rating before the event');
+	ok((await tia.post('/events/' + rid + '?/rate', { score: '3' })).status === 409, 'rating before it has happened is refused');
+	sdb.prepare("UPDATE event SET start_date = ? WHERE id = ?").run(addDays(-1), rid);
+	ok((await html(await tia.req('/events/' + rid))).includes('How was it?'), 'people who were in are asked how it was');
+	ok(!(await html(await new Client('10.0.15.40').req('/events/' + rid))).includes('How was it?'), 'and no one else');
+	ok((await new Client('10.0.15.41').post('/events/' + rid + '?/rate', { score: '3' })).status === 303, 'signed-out rating is bounced to login');
+	await signUp(new Client('10.0.15.42'), 'Xan');
+	const xan = new Client('10.0.15.43'); await signUp(xan, 'Yoko');
+	ok((await xan.post('/events/' + rid + '?/rate', { score: '3' })).status === 403, 'someone who was not in cannot rate it');
+	ok((await tia.post('/events/' + rid + '?/rate', { score: '7' })).status === 400, 'a bad score is refused');
+	await tia.post('/events/' + rid + '?/rate', { score: '3' });
+	let pg = await html(await sam.req('/events/' + rid));
+	ok(!pg.includes('Rated '), 'one rating shows no average (so it cannot be traced)');
+	await uma.post('/events/' + rid + '?/rate', { score: '2' });
+	pg = await html(await sam.req('/events/' + rid));
+	ok(pg.includes('Rated 2.5 / 3 by 2 people'), 'two ratings show the average');
+	await sam.post('/events/' + rid + '?/rate', { score: '0' });
+	pg = await html(await sam.req('/events/' + rid));
+	ok(pg.includes('Rated 2.5 / 3 by 2 people'), "'didn't go' is kept out of the average");
+	await uma.post('/events/' + rid + '?/rate', { score: '1' });
+	ok((await html(await sam.req('/events/' + rid))).includes('Rated 2 / 3 by 2 people'), 'people can change their rating');
+	await uma.post('/events/' + rid + '?/unrate', {});
+	ok(!(await html(await sam.req('/events/' + rid))).includes('Rated '), 'and clear it');
+	const api = await (await fetch(BASE + '/api/v1/events/' + rid, { headers: { authorization: 'Bearer api-token-for-smoke-tests-0123456789' } })).json();
+	ok(api.event && 'rating' in api.event, 'the API exposes the rating');
+	// prompt in the daily brief, once, for people who were in and have not rated
+	const rid2 = await make(sam, 'Yesterday Disco', 4);
+	await tia.req('/api/swipe', { method: 'POST', json: { eventId: rid2, decision: 'interested' } });
+	sdb.prepare("UPDATE event SET start_date = ? WHERE id = ?").run(addDays(-1), rid2);
+	const m0 = mails().length;
+	await alice.post('/admin?/sendNow', { kind: 'daily' });
+	ok(mails().slice(m0).some((m) => m.to === 'tia@example.com' && m.text.includes('How was Yesterday Disco?')), 'the daily brief asks how it was');
+	const m1 = mails().length;
+	await alice.post('/admin?/sendNow', { kind: 'daily' });
+	ok(!mails().slice(m1).some((m) => m.text.includes('How was Yesterday Disco?')), 'and only asks once');
+	sdb.close();
+}
+
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nAll checks passed');
 process.exit(failed ? 1 : 0);
