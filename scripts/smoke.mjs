@@ -1370,5 +1370,29 @@ ok((await alice.req(evPath)).status === 404, 'deleted event is 404');
 	ok(!(await html(await alice.req('/events/' + e1))).includes('Zoe'), 'and their swipes are gone from other events');
 }
 
+// ------------------------------------------------------------ "I'll come back to it"
+{
+	const html = async (r) => await r.text();
+	const bea = new Client('10.0.17.1');
+	await signUp(bea, 'Bea');
+	const a = Number(loc(await alice.post('/events/new', { title: 'Later Alpha', start_date: addDays(40) })).split('/').pop());
+	await alice.post('/events/new', { title: 'Later Bravo', start_date: addDays(41) });
+	let pg = await html(await bea.req('/'));
+	ok(pg.indexOf('Later Alpha') < pg.indexOf('Later Bravo') && pg.indexOf('Dash One') < pg.indexOf('Later Alpha'), 'the deck starts in date order');
+	const r = await bea.req('/api/swipe', { method: 'POST', json: { eventId: a, decision: 'later' } });
+	ok(r.status === 200, 'Later is accepted');
+	pg = await html(await bea.req('/'));
+	ok(pg.indexOf('Later Alpha') > pg.indexOf('Later Bravo') && pg.indexOf('Later Alpha') > pg.indexOf('Dash Two'), 'a snoozed event goes to the back of the deck');
+	ok(pg.includes('Later Alpha'), 'and is still in the deck (not swiped)');
+	const other = new Client('10.0.17.2');
+	await signUp(other, 'Cal');
+	const pc = await html(await other.req('/'));
+	ok(pc.indexOf('Later Alpha') < pc.indexOf('Later Bravo'), 'snoozing is personal: others still see it in date order');
+	await bea.req('/api/swipe', { method: 'POST', json: { eventId: a, decision: 'interested' } });
+	pg = await html(await bea.req('/'));
+	ok(!pg.includes('Later Alpha'), 'swiping it later still works');
+	ok((await bea.req('/api/swipe', { method: 'POST', json: { eventId: 999999, decision: 'later' } })).status === 404, 'snoozing a missing event is refused');
+}
+
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nAll checks passed');
 process.exit(failed ? 1 : 0);

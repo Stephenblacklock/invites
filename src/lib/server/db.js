@@ -210,7 +210,14 @@ const MIGRATIONS = [
 	`ALTER TABLE invite ADD COLUMN more_yes INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE invite ADD COLUMN more_no INTEGER NOT NULL DEFAULT 0;`,
 	// v20: when someone last opened the app (updated at most hourly), for the admin dashboard
-	`ALTER TABLE person ADD COLUMN last_seen TEXT;`
+	`ALTER TABLE person ADD COLUMN last_seen TEXT;`,
+	// v21: "I'll come back to it": an unswiped event pushed to the back of that person's deck
+	`CREATE TABLE snooze (
+		person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+		event_id INTEGER NOT NULL REFERENCES event(id) ON DELETE CASCADE,
+		at TEXT NOT NULL,
+		PRIMARY KEY (person_id, event_id)
+	);`
 ];
 
 let _db;
@@ -941,10 +948,12 @@ export function deckFor(personId, today) {
 			 WHERE NOT EXISTS (SELECT 1 FROM swipe s WHERE s.event_id = e.id AND s.person_id = ?)
 			   AND (e.locked = 0 OR EXISTS (SELECT 1 FROM event_reservation v WHERE v.event_id = e.id AND v.person_id = ?))
 			   AND COALESCE(e.end_date, e.start_date) >= ?
-			 ORDER BY CASE WHEN e.decide_by IS NOT NULL AND e.decide_by >= ? AND e.decide_by <= date(?, '+7 days') THEN 0 ELSE 1 END,
+			 ORDER BY (SELECT at FROM snooze z WHERE z.event_id = e.id AND z.person_id = ?) IS NOT NULL,
+			          (SELECT at FROM snooze z WHERE z.event_id = e.id AND z.person_id = ?),
+			          CASE WHEN e.decide_by IS NOT NULL AND e.decide_by >= ? AND e.decide_by <= date(?, '+7 days') THEN 0 ELSE 1 END,
 			          e.start_date, e.id`
 		)
-		.all(personId, personId, today, today, today);
+		.all(personId, personId, today, personId, personId, today, today);
 	return hydrate(rows);
 }
 
@@ -1013,6 +1022,14 @@ function notifySwipe(before, after, personId, decision) {
 /** People to tell about activity on an event: its creator and everyone who is going. */
 function eventAudience(ev) {
 	return new Set([ev.created_by, ...ev.interested.filter((p) => !p.waiting).map((p) => p.id)]);
+}
+
+/** "I'll come back to it": the event goes to the back of this person's deck (the most recent snooze goes furthest back). */
+export function snoozeEvent(personId, eventId) {
+	db()
+		.prepare(`INSERT INTO snooze (person_id, event_id, at) VALUES (?, ?, strftime('%Y-%m-%d %H:%M:%f', 'now'))
+			ON CONFLICT(person_id, event_id) DO UPDATE SET at = excluded.at`)
+		.run(personId, eventId);
 }
 
 export function clearSwipe(personId, eventId) {

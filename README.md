@@ -18,6 +18,9 @@ Login is rate-limited (5 failed attempts per IP per 15 min, plus a global cap).
 **Joining.** On `/admin` make an invite link (one person, or a group chat of up to 50). They open it, type their name, then pick a password and
 optionally add an email. Links expire after 14 days. On a brand-new install the login page offers to create the first account, which becomes admin.
 
+**Later.** The deck has an "I'll come back to it" button: the card goes to the back of that person's deck (saved, so it stays there; the most recent
+snooze goes furthest back). It isn't a swipe, so it still counts as "to go" on the people dashboard.
+
 **People dashboard.** `/admin` shows each person's sign-up trail (link, opened, password, email), when they were last seen (updated at most hourly),
 how they joined, and their yes / no / still-to-swipe counts on upcoming events. **Delete** is permanent: it removes their swipes, comments, votes and
 ratings, and moves events they made to the admin who deleted them. You can't delete yourself or the last admin, and the name must be typed to confirm.

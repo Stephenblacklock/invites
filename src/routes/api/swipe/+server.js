@@ -1,6 +1,6 @@
-import { clearSwipe, getEvent, setSwipe, setInterest, joinBlocked } from '#lib/server/db.js';
+import { clearSwipe, getEvent, setSwipe, setInterest, joinBlocked, snoozeEvent } from '#lib/server/db.js';
 
-const DECISIONS = new Set(['interested', 'not_interested', 'undo', 'interest']);
+const DECISIONS = new Set(['interested', 'not_interested', 'undo', 'interest', 'later']);
 
 export async function POST({ request, locals }) {
 	let body;
@@ -27,6 +27,10 @@ export async function POST({ request, locals }) {
 		return Response.json({ ok: true });
 	}
 
+	if (decision === 'later') {
+		snoozeEvent(locals.person.id, eventId);
+		return Response.json({ ok: true });
+	}
 	if (decision === 'undo') clearSwipe(locals.person.id, eventId);
 	else setSwipe(locals.person.id, eventId, decision, decision === 'interested' ? level : null);
 	return Response.json({ ok: true });

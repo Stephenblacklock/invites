@@ -80,6 +80,17 @@
 		}, 220);
 	}
 
+	// "I'll come back to it": to the back of the deck, saved so it stays there next time
+	async function later() {
+		if (busy || !top) return;
+		if (deck.length < 2) return showToast({ text: "That's the only one left, so it's staying put." });
+		const ev = top;
+		deck = [...deck.filter((e) => e.id !== ev.id), ev];
+		sheet = null;
+		if (!(await send(ev.id, 'later'))) failure = "Couldn't save that. It'll be back at the front next time.";
+		else failure = '';
+	}
+
 	async function setLevel(n) {
 		if (!sheet) return;
 		const ev = sheet.event;
@@ -224,6 +235,10 @@
 		<button class="round pass" onclick={() => commit(-1)} aria-label="Not interested">
 			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
 			<span>Not interested</span>
+		</button>
+		<button class="round later" onclick={later} disabled={deck.length < 2} aria-label="I'll come back to it">
+			<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M12 8v4l3 2" /></svg>
+			<span>Later</span>
 		</button>
 		<button class="round undo" onclick={undo} disabled={!history.length} aria-label="Undo last swipe">
 			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7L4 12l5 5M4 12h10a6 6 0 0 1 0 12" transform="translate(0 -4)" /></svg>
