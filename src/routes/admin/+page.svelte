@@ -17,6 +17,15 @@
 			window.prompt('Copy this', text);
 		}
 	}
+	/** "today", "3 days ago"… from a UTC 'YYYY-MM-DD HH:MM:SS' stamp */
+	function seen(ts) {
+		if (!ts) return 'Not seen since this feature';
+		const mins = Math.floor((Date.now() - new Date(ts.replace(' ', 'T') + 'Z').getTime()) / 60000);
+		if (mins < 60) return 'Seen just now';
+		if (mins < 1440) return `Seen ${Math.floor(mins / 60)}h ago`;
+		const days = Math.floor(mins / 1440);
+		return days === 1 ? 'Seen yesterday' : `Seen ${days} days ago`;
+	}
 	async function copy(p) {
 		const url = `${data.origin}/join/${p.token}`;
 		try {
@@ -86,6 +95,7 @@
 </section>
 
 <h2>People</h2>
+{#if form?.removed}<p class="hint" role="status">Deleted {form.removed}{form.moved ? `; ${form.moved} event${form.moved === 1 ? '' : 's'} moved to you` : ''}.</p>{/if}
 <ul class="admin-people">
 	{#each data.people as p (p.id)}
 		<li class="panel">
@@ -93,10 +103,26 @@
 				<strong>{p.name}</strong>
 				{#if p.is_admin}<span class="hint"> admin</span>{/if}
 				{#if p.disabled}<span class="hint"> paused</span>{/if}
-				<div class="hint">
-					{p.has_password ? 'Account set up' : p.invite_used_at ? 'Opened the link, no password yet' : 'Link not used yet'}
-					· {p.has_email ? 'email added' : 'no email'}
+				<div class="trail" aria-label="Sign-up progress">
+					{#each [['Link', true], ['Opened', !!p.invite_used_at || p.has_password], ['Password', p.has_password], ['Email', p.has_email]] as [label, done] (label)}
+						<span class="step" class:done>{done ? '✓' : '○'} {label}</span>
+					{/each}
 				</div>
+				<div class="hint">
+					{p.has_password ? seen(p.last_seen) : 'No sign-in yet'} · joined via {p.joined_via}
+				</div>
+				<div class="stats">
+					<span class="stat good">{p.yes} yes</span>
+					<span class="stat">{p.no} no</span>
+					<span class="stat" class:todo={p.todo > 0}>{p.todo} to go</span>
+					{#if p.events_made}<span class="stat">{p.events_made} event{p.events_made === 1 ? '' : 's'} added</span>{/if}
+					{#if p.ratings}<span class="stat">{p.ratings} rating{p.ratings === 1 ? '' : 's'}</span>{/if}
+				</div>
+				{#if p.yes + p.no + p.todo > 0}
+					<div class="bar" aria-hidden="true">
+						<i class="y" style:flex={p.yes}></i><i class="n" style:flex={p.no}></i><i class="t" style:flex={p.todo}></i>
+					</div>
+				{/if}
 			</div>
 			<div class="row-btns">
 				{#if !p.has_password}<button type="button" class="btn" onclick={() => copy(p)}>{copied === p.id ? 'Copied' : 'Copy link'}</button>{/if}
@@ -109,6 +135,16 @@
 						<input type="hidden" name="id" value={p.id} />
 						<button class="btn ghost">{p.disabled ? 'Resume' : 'Pause'}</button>
 					</form>
+					<details class="del" open={form?.removeId === p.id}>
+						<summary class="btn ghost danger">Delete</summary>
+						<form method="POST" action="?/remove" use:enhance class="stack-form">
+							<input type="hidden" name="id" value={p.id} />
+							<p class="hint">Permanent. Their swipes, comments, votes and ratings go.{p.events_made ? ` Their ${p.events_made} event${p.events_made === 1 ? '' : 's'} move to you.` : ''} Type <strong>{p.name}</strong> to confirm.</p>
+							<input name="confirm" autocomplete="off" aria-label="Type the name to confirm" />
+							{#if form?.removeId === p.id && form?.error}<p class="error" role="alert">{form.error}</p>{/if}
+							<button class="btn danger">Delete {p.name}</button>
+						</form>
+					</details>
 				{/if}
 			</div>
 		</li>
@@ -139,4 +175,19 @@
 	.admin-people { list-style: none; padding: 0; display: grid; gap: 0.5rem; }
 	.invite-row { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; padding: 0.5rem 0; }
 	.admin-people li { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+	.admin-people li > div:first-child { flex: 1 1 14rem; min-width: 0; }
+	.trail { display: flex; gap: 0.6rem; flex-wrap: wrap; font-size: 0.8rem; color: var(--muted); margin: 0.25rem 0; }
+	.step.done { color: var(--ink); font-weight: 600; }
+	.stats { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.4rem; }
+	.stat { font-size: 0.78rem; padding: 0.1rem 0.5rem; border-radius: 999px; background: var(--card); border: 1px solid var(--line); }
+	.stat.good { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+	.stat.todo { border-color: var(--danger); }
+	.bar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; margin-top: 0.4rem; background: var(--line); }
+	.bar i { display: block; }
+	.bar .y { background: var(--accent); }
+	.bar .n { background: var(--muted); opacity: 0.6; }
+	.bar .t { background: transparent; }
+	.del { flex-basis: 100%; }
+	.del summary { list-style: none; cursor: pointer; display: inline-block; }
+	.del summary::-webkit-details-marker { display: none; }
 </style>

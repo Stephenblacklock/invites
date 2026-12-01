@@ -1,7 +1,7 @@
 import { redirect } from '@sveltejs/kit';
 import { COOKIE, passwordConfigured, readSession } from '#lib/server/auth.js';
 import { startScheduler } from '#lib/server/digest.js';
-import { db, getPerson } from '#lib/server/db.js';
+import { db, getPerson, touchSeen } from '#lib/server/db.js';
 import { apiError, authenticate } from '#lib/server/api.js';
 
 const PUBLIC_PATHS = new Set(['/login', '/healthz', '/manifest.webmanifest', '/robots.txt', '/service-worker.js']);
@@ -88,6 +88,7 @@ export async function handle({ event, resolve }) {
 	}
 	event.locals.session = session;
 	event.locals.person = person;
+	if (person && !isAsset(path) && !path.startsWith('/api/')) touchSeen(person.id);
 
 	if (isAsset(path) || isJoin(path) || PUBLIC_PATHS.has(path)) {
 		const res = await resolve(event);

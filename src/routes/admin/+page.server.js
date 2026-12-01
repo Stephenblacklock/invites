@@ -10,6 +10,8 @@ import {
 	setPrimaryTags,
 	tagCounts,
 	revokeInvite,
+	adminCount,
+	deletePerson,
 	listPeopleAdmin,
 	getMeta,
 	resetInviteToken,
@@ -60,6 +62,17 @@ export const actions = {
 		const { person } = await target(event);
 		if (!person) return fail(400, { error: 'No such person.' });
 		setDisabled(person.id, false);
+	},
+	// permanent: their swipes, comments, votes and ratings go; events they made move to the admin doing this
+	remove: async (event) => {
+		const { me, person, fd } = await target(event);
+		if (!person) return fail(400, { error: 'No such person.' });
+		if (person.id === me.id) return fail(400, { error: "You can't delete yourself." });
+		if (person.is_admin && adminCount() <= 1) return fail(400, { error: "You can't delete the last admin." });
+		if ((fd.get('confirm') ?? '').toString().trim().toLowerCase() !== person.name.toLowerCase())
+			return fail(400, { error: `Type ${person.name}'s name to confirm.`, removeId: person.id });
+		const moved = deletePerson(person.id, me.id);
+		return { removed: person.name, moved };
 	},
 	invite: async (event) => {
 		admin(event.locals);

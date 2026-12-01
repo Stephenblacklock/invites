@@ -18,6 +18,10 @@ Login is rate-limited (5 failed attempts per IP per 15 min, plus a global cap).
 **Joining.** On `/admin` make an invite link (one person, or a group chat of up to 50). They open it, type their name, then pick a password and
 optionally add an email. Links expire after 14 days. On a brand-new install the login page offers to create the first account, which becomes admin.
 
+**People dashboard.** `/admin` shows each person's sign-up trail (link, opened, password, email), when they were last seen (updated at most hourly),
+how they joined, and their yes / no / still-to-swipe counts on upcoming events. **Delete** is permanent: it removes their swipes, comments, votes and
+ratings, and moves events they made to the admin who deleted them. You can't delete yourself or the last admin, and the name must be typed to confirm.
+
 **Share previews.** Any member can tap "Get a share link" on an event. A stranger opening `/s/<secret>` sees that one event as a card (no names,
 no chat link). Interested leads to account creation (name, then password) and they land on the event already keen; Not for me counts as a pass for
 the sharer and asks whether they want to see other events (noted either way); yes makes an account without marking them keen. A link holds 5 people, lasts 14 days, closes if the

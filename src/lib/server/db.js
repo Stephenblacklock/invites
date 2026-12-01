@@ -208,7 +208,9 @@ const MIGRATIONS = [
 	);`,
 	// v19: after passing on a shared event, did they want to look at other events?
 	`ALTER TABLE invite ADD COLUMN more_yes INTEGER NOT NULL DEFAULT 0;
-	ALTER TABLE invite ADD COLUMN more_no INTEGER NOT NULL DEFAULT 0;`
+	ALTER TABLE invite ADD COLUMN more_no INTEGER NOT NULL DEFAULT 0;`,
+	// v20: when someone last opened the app (updated at most hourly), for the admin dashboard
+	`ALTER TABLE person ADD COLUMN last_seen TEXT;`
 ];
 
 let _db;
@@ -397,12 +399,58 @@ export function setDisabled(personId, disabled) {
 	db().prepare('UPDATE person SET disabled = ?, sess_epoch = sess_epoch + 1 WHERE id = ?').run(disabled ? 1 : 0, personId);
 }
 
-/** Everyone, for the admin page. Links are made on demand for people who don't have one yet. */
-export function listPeopleAdmin() {
-	const rows = db()
-		.prepare('SELECT id, name, is_admin, disabled, invite_used_at, (password_hash IS NOT NULL) AS has_password, (email IS NOT NULL) AS has_email FROM person ORDER BY name COLLATE NOCASE')
+/** Everyone, for the admin page: sign-up progress, last seen and swipe stats. Links are made on demand for people who don't have one yet. */
+export function listPeopleAdmin(today = todayISO()) {
+	const d = db();
+	const rows = d
+		.prepare('SELECT id, name, is_admin, disabled, invite_used_at, last_seen, (password_hash IS NOT NULL) AS has_password, (email IS NOT NULL) AS has_email FROM person ORDER BY name COLLATE NOCASE')
 		.all();
-	return rows.map((r) => ({ ...r, token: getInviteToken(r.id) }));
+	const open = "COALESCE(e.end_date, e.start_date) >= ?";
+	const swipes = d.prepare(`SELECT s.decision, COUNT(*) AS n FROM swipe s JOIN event e ON e.id = s.event_id WHERE s.person_id = ? AND ${open} GROUP BY s.decision`);
+	const todo = d.prepare(
+		`SELECT COUNT(*) AS n FROM event e WHERE ${open}
+		   AND NOT EXISTS (SELECT 1 FROM swipe s WHERE s.event_id = e.id AND s.person_id = ?)
+		   AND (e.locked = 0 OR EXISTS (SELECT 1 FROM event_reservation v WHERE v.event_id = e.id AND v.person_id = ?))`
+	);
+	const made = d.prepare('SELECT COUNT(*) AS n FROM event WHERE created_by = ?');
+	const rated = d.prepare('SELECT COUNT(*) AS n FROM event_review WHERE person_id = ?');
+	const via = d.prepare(
+		`SELECT i.event_id, i.note, i.max_uses, sp.name AS sharer FROM invite_join j JOIN invite i ON i.id = j.invite_id
+		 LEFT JOIN person sp ON sp.id = i.shared_by WHERE j.person_id = ? LIMIT 1`
+	);
+	return rows.map((r) => {
+		const by = Object.fromEntries(swipes.all(r.id, today).map((x) => [x.decision, x.n]));
+		const v = via.get(r.id);
+		return {
+			...r,
+			token: getInviteToken(r.id),
+			yes: by.interested ?? 0,
+			no: by.not_interested ?? 0,
+			todo: todo.get(today, r.id, r.id).n,
+			events_made: made.get(r.id).n,
+			ratings: rated.get(r.id).n,
+			joined_via: !v ? 'personal link' : v.event_id ? `share link${v.sharer ? ' from ' + v.sharer : ''}` : v.max_uses > 1 ? 'group invite' : 'one-off invite'
+		};
+	});
+}
+
+/** Note that someone opened the app, at most once an hour so it isn't a write on every request. */
+export function touchSeen(personId) {
+	db().prepare("UPDATE person SET last_seen = datetime('now') WHERE id = ? AND (last_seen IS NULL OR last_seen < datetime('now', '-1 hour'))").run(personId);
+}
+
+/** Delete an account and everything tied to it (swipes, votes, comments, ratings, held spots go too); events they made move to `heirId`. */
+export function deletePerson(personId, heirId) {
+	const d = db();
+	return d.transaction(() => {
+		const moved = d.prepare('UPDATE event SET created_by = ? WHERE created_by = ?').run(heirId, personId).changes;
+		d.prepare('UPDATE date_option SET added_by = NULL WHERE added_by = ?').run(personId);
+		d.prepare('DELETE FROM person WHERE id = ?').run(personId);
+		return moved;
+	})();
+}
+export function adminCount() {
+	return db().prepare('SELECT COUNT(*) AS n FROM person WHERE is_admin = 1 AND disabled = 0').get().n;
 }
 
 /** maxUses 1 = a single person's invite; more = a group link (capped by the caller). */

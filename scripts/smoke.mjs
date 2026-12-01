@@ -871,7 +871,7 @@ ok((await alice.req(evPath)).status === 404, 'deleted event is 404');
 	ok((await dora.req('/admin')).status === 403, 'non-admin cannot open /admin');
 	ok((await dora.post('/admin?/pause', { id: 1 })).status === 403, 'non-admin cannot pause people');
 	const ah = await (await alice.req('/admin')).text();
-	ok(ah.includes('Dora') && ah.includes('Account set up'), 'admin sees everyone and whether they are set up');
+	ok(ah.includes('Dora') && ah.includes('Sign-up progress'), 'admin sees everyone and whether they are set up');
 
 	// reset: password cleared, devices signed out, link works once more and a new password is required
 	ok((await alice.post('/admin?/reset', { id: await idOf('Dora') })).status < 400, 'admin can reset someone’s sign-in');
@@ -1335,6 +1335,39 @@ ok((await alice.req(evPath)).status === 404, 'deleted event is 404');
 	await alice.post('/admin?/sendNow', { kind: 'daily' });
 	ok(!mails().slice(m1).some((m) => m.text.includes('How was Yesterday Disco?')), 'and only asks once');
 	sdb.close();
+}
+
+// ------------------------------------------------------------ admin people dashboard + delete
+{
+	const html = async (r) => await r.text();
+	const zoe = new Client('10.0.16.1');
+	await signUp(zoe, 'Zoe');
+	const e1 = Number(loc(await alice.post('/events/new', { title: 'Dash One', start_date: addDays(20) })).split('/').pop());
+	const e2 = Number(loc(await alice.post('/events/new', { title: 'Dash Two', start_date: addDays(21) })).split('/').pop());
+	await zoe.req('/api/swipe', { method: 'POST', json: { eventId: e1, decision: 'interested' } });
+	await zoe.req('/api/swipe', { method: 'POST', json: { eventId: e2, decision: 'not_interested' } });
+	await zoe.req('/');
+	let pg = await html(await alice.req('/admin'));
+	const m = pg.match(/name:"Zoe"[^{}]*?yes:(\d+),no:(\d+),todo:(\d+)/);
+	ok(!!m && m[1] === '1' && m[2] === '1' && Number(m[3]) >= 0, 'admin sees each person\'s yes / no / still-to-swipe counts');
+	ok(/name:"Zoe"[^{}]*?last_seen:"\d{4}-/.test(pg), 'and when they were last seen');
+	ok(pg.includes('Sign-up progress') && pg.includes('joined via'), 'and sign-up progress and how they joined');
+	// a person with an event of their own
+	const ze = Number(loc(await zoe.post('/events/new', { title: 'Zoe Party', start_date: addDays(22) })).split('/').pop());
+	const aliceId = pg.match(/name:"Alice"[^{}]*?id:(\d+)/)?.[1] ?? pg.match(/id:(\d+),name:"Alice"/)?.[1];
+	const zoeId = pg.match(/id:(\d+),name:"Zoe"/)?.[1];
+	ok(!!zoeId, 'admin page lists Zoe');
+	ok((await zoe.post('/admin?/remove', { id: zoeId, confirm: 'Zoe' })).status === 403, 'only admins can delete accounts');
+	ok((await alice.post('/admin?/remove', { id: aliceId, confirm: 'Alice' })).status === 400, 'you cannot delete yourself');
+	ok((await alice.post('/admin?/remove', { id: zoeId, confirm: 'nope' })).status === 400, 'the name has to be typed to confirm');
+	ok((await alice.post('/admin?/remove', { id: zoeId, confirm: 'zoe' })).status === 200, 'an admin can delete an account');
+	pg = await html(await alice.req('/admin'));
+	ok(!/name:"Zoe"/.test(pg), 'the person is gone from the list');
+	ok((await zoe.req('/')).status === 303, 'and their session no longer works');
+	ok((await new Client('10.0.16.2').post('/login?/signin', { identifier: 'Zoe', password: PW('Zoe') })).status !== 303, 'and they cannot sign in');
+	const ev = await (await fetch(BASE + '/api/v1/events/' + ze, { headers: { authorization: 'Bearer api-token-for-smoke-tests-0123456789' } })).json();
+	ok(ev.event?.title === 'Zoe Party' && ev.event.created_by === 'Alice', 'their events move to the admin who deleted them');
+	ok(!(await html(await alice.req('/events/' + e1))).includes('Zoe'), 'and their swipes are gone from other events');
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nAll checks passed');
