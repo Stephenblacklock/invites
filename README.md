@@ -18,6 +18,13 @@ Login is rate-limited (5 failed attempts per IP per 15 min, plus a global cap).
 **Joining.** On `/admin` make an invite link (one person, or a group chat of up to 50). They open it, type their name, then pick a password and
 optionally add an email. Links expire after 14 days. On a brand-new install the login page offers to create the first account, which becomes admin.
 
+**Calendar clashes.** In Settings a person can paste a private iCal link (Google's "secret address in iCal format", Outlook/iCloud equivalents). It is
+fetched server-side (https only, private/local addresses blocked, 5 MB / 12 s caps), re-read about every 3 hours, and only busy blocks plus a short
+title are kept for the owner. The link is stored AES-256-GCM encrypted with a key derived from the server secret, so changing `INVITES_PASSWORD`
+or `SESSION_SECRET` means people reconnect. Single-day events that overlap show a "Clash" flag (day-level; events have no times yet) to that person only;
+"Not a clash" hides one. Entries from the Invites feed itself (`invites-<id>@…` UIDs, or mentioning our host), cancelled and free entries are ignored.
+`CAL_ALLOW_PRIVATE=1` lifts the address guard (smoke tests only).
+
 **Later.** The deck has an "I'll come back to it" button: the card goes to the back of that person's deck (saved, so it stays there; the most recent
 snooze goes furthest back). It isn't a swipe, so it still counts as "to go" on the people dashboard.
 

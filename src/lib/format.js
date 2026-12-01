@@ -102,6 +102,7 @@ export function flags(ev, today) {
 	if (ev.travel?.length) {
 		out.push({ text: ev.travel.map((t) => `${t.kind === 'home' ? 'Home' : 'Work'} ${t.minutes} min`).join(' · '), travel: true });
 	}
+	if (ev.clash?.length) out.push({ text: `Clash: ${ev.clash[0].title}${ev.clash.length > 1 ? ` +${ev.clash.length - 1}` : ''}`, urgent: true });
 	if (ev.locked) out.push({ text: ev.lock_note ? `Locked · ${ev.lock_note}` : 'Locked', urgent: true });
 	if (ev.held_count) out.push({ text: ev.held_count === 1 ? '1 spot held' : `${ev.held_count} spots held` });
 	if (ev.capacity != null) {

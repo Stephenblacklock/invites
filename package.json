@@ -11,7 +11,8 @@
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
-    "better-sqlite3": "^13.2.0"
+    "better-sqlite3": "^13.2.0",
+    "node-ical": "^0.27.7"
   },
   "devDependencies": {
     "@sveltejs/adapter-node": "^6.0.5",

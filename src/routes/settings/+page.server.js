@@ -11,6 +11,7 @@ import {
 	setPasswordHash
 } from '#lib/server/db.js';
 import { mailConfigured } from '#lib/server/mail.js';
+import { calendarStatus, connectCalendar, disconnectCalendar, refreshCalendar, unhideClashes } from '#lib/server/calfeed.js';
 
 export function load({ locals, url }) {
 	const stations = getStations(locals.person.id);
@@ -23,13 +24,43 @@ export function load({ locals, url }) {
 			daily: !!locals.person.notify_daily,
 			weekly: !!locals.person.notify_weekly
 		},
-		mailOn: mailConfigured()
+		mailOn: mailConfigured(),
+		cal: calendarStatus(locals.person.id)
 	};
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export const actions = {
+	// a private iCal link to read for clashes; checked now, kept encrypted, never shown back
+	calLink: async ({ locals, request }) => {
+		const link = ((await request.formData()).get('link') ?? '').toString().trim();
+		if (!link) return fail(400, { where: 'cal', error: 'Paste your calendar\u2019s private iCal link.' });
+		try {
+			const n = await connectCalendar(locals.person.id, link);
+			return { where: 'cal', ok: `Connected: ${n} busy entr${n === 1 ? 'y' : 'ies'} in the next 9 months.` };
+		} catch (e) {
+			return fail(400, { where: 'cal', error: e.message || 'Couldn\u2019t read that link.' });
+		}
+	},
+	calRefresh: async ({ locals }) => {
+		const st = calendarStatus(locals.person.id);
+		if (st.checked_at && Date.now() - new Date(st.checked_at.replace(' ', 'T') + 'Z').getTime() < 60_000) return { where: 'cal', ok: 'Already up to date.' };
+		try {
+			await refreshCalendar(locals.person.id);
+			return { where: 'cal', ok: 'Updated.' };
+		} catch (e) {
+			return fail(400, { where: 'cal', error: e.message });
+		}
+	},
+	calRemove: ({ locals }) => {
+		disconnectCalendar(locals.person.id);
+		return { where: 'cal', ok: 'Disconnected, and your busy times are deleted.' };
+	},
+	calUnhide: ({ locals }) => {
+		unhideClashes(locals.person.id);
+		return { where: 'cal', ok: 'Showing all clashes again.' };
+	},
 	resetCalendar: ({ locals }) => {
 		resetCalToken(locals.person.id);
 	},

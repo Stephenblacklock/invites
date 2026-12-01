@@ -71,6 +71,35 @@
 </section>
 
 <section class="panel">
+	<h2>Clashes with your calendar</h2>
+	<p class="muted">
+		Paste your calendar's private iCal link and Invites warns you when an event lands on a day you're busy. Only you see the warnings, nobody else can see your calendar,
+		and only busy times (with a short title) are kept. In Google Calendar it's "Secret address in iCal format" in your calendar's settings.
+	</p>
+	{#if data.cal.on}
+		<p class="hint">
+			Connected{data.cal.checked_at ? ` · updated ${data.cal.checked_at.slice(0, 16).replace('T', ' ')} UTC` : ''} · {data.cal.entries} busy entr{data.cal.entries === 1 ? 'y' : 'ies'}.
+			{#if data.cal.error}<span class="error">Last refresh failed: {data.cal.error}</span>{/if}
+		</p>
+		<div class="row-btns">
+			<form method="POST" action="?/calRefresh" use:enhance><button class="btn">Update now</button></form>
+			<form method="POST" action="?/calRemove" use:enhance><button class="btn ghost danger">Disconnect</button></form>
+			{#if data.cal.hidden}<form method="POST" action="?/calUnhide" use:enhance><button class="btn ghost">Show the {data.cal.hidden} clash{data.cal.hidden === 1 ? '' : 'es'} I hid</button></form>{/if}
+		</div>
+	{:else}
+		<form method="POST" action="?/calLink" use:enhance={() => async ({ update }) => update({ reset: false })} class="stack-form">
+			<label>
+				<span>Private iCal link</span>
+				<input name="link" type="url" autocomplete="off" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics" />
+			</label>
+			<button class="btn primary">Connect</button>
+		</form>
+	{/if}
+	{#if msg('cal')?.error}<p class="error" role="alert">{msg('cal').error}</p>{:else if msg('cal')?.ok}<p class="hint" role="status">{msg('cal').ok}</p>{/if}
+	<p class="hint">If you also subscribe to your Invites feed, those entries are ignored automatically so events don't clash with themselves.</p>
+</section>
+
+<section class="panel">
 	<h2>Travel times</h2>
 	<p class="muted">
 		Set a home or work station and events show how long it takes to get there.

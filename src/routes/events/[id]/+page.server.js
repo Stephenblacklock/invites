@@ -3,6 +3,7 @@ import { removeImage } from '#lib/server/images.js';
 import { cleanLink, isValidDate } from '#lib/validate.js';
 import { isRange } from '#lib/format.js';
 import { appOrigin } from '#lib/server/mail.js';
+import { attachClashes, ignoreClash } from '#lib/server/calfeed.js';
 import {
 	addComment,
 	addOption,
@@ -49,7 +50,7 @@ export function load({ params, locals }) {
 	const event = load_event(params);
 	const me = locals.person.id;
 	return {
-		event,
+		event: attachClashes(me, [event])[0],
 		mine: getSwipe(me, event.id),
 		myInterest: event.interested.find((p) => p.id === me)?.interest ?? null,
 		options: listOptions(event.id, me),
@@ -83,6 +84,10 @@ export const actions = {
 		if (event.locked) return fail(409, { where: 'share', error: 'Locked events can’t be shared.' });
 		if ((event.end_date || event.start_date) < todayISO() && !event.anytime) return fail(409, { where: 'share', error: 'That one has already happened.' });
 		return { where: 'share', link: `${appOrigin()}/s/${shareToken(event.id, locals.person.id, event.title)}` };
+	},
+	ignoreClash: async ({ locals, request }) => {
+		const uid = ((await request.formData()).get('uid') ?? '').toString();
+		if (uid) ignoreClash(locals.person.id, uid);
 	},
 	unshare: ({ params, locals }) => {
 		revokeShare(load_event(params).id, locals.person.id);

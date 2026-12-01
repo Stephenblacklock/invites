@@ -217,6 +217,24 @@ const MIGRATIONS = [
 		event_id INTEGER NOT NULL REFERENCES event(id) ON DELETE CASCADE,
 		at TEXT NOT NULL,
 		PRIMARY KEY (person_id, event_id)
+	);`,
+	// v22: a private calendar link (encrypted) read for clashes; only busy blocks are kept, per person
+	`ALTER TABLE person ADD COLUMN cal_url TEXT;
+	ALTER TABLE person ADD COLUMN cal_checked_at TEXT;
+	ALTER TABLE person ADD COLUMN cal_error TEXT;
+	CREATE TABLE cal_busy (
+		person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+		uid TEXT NOT NULL,
+		summary TEXT NOT NULL DEFAULT '',
+		all_day INTEGER NOT NULL,
+		start TEXT NOT NULL,
+		end TEXT NOT NULL
+	);
+	CREATE INDEX cal_busy_person ON cal_busy (person_id);
+	CREATE TABLE cal_ignore (
+		person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+		uid TEXT NOT NULL,
+		PRIMARY KEY (person_id, uid)
 	);`
 ];
 

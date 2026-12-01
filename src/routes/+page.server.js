@@ -1,8 +1,9 @@
 import { deckFor, getInviteToken, listPeople, todayISO } from '#lib/server/db.js';
+import { attachClashes } from '#lib/server/calfeed.js';
 import { warm, withTravel } from '#lib/server/travel.js';
 
 export function load({ locals, url }) {
-	const events = withTravel(locals.person.id, deckFor(locals.person.id, todayISO()));
+	const events = attachClashes(locals.person.id, withTravel(locals.person.id, deckFor(locals.person.id, todayISO())));
 	warm(locals.person.id, events);
 	return {
 		events,

@@ -47,6 +47,21 @@
 	<p>{dateText(ev, data.today)}{ev.date_tbd ? ' (rough, date to be confirmed)' : ''}{ev.anytime ? ' · open until enough people are keen' : ''}</p>
 </header>
 
+{#if ev.clash?.length}
+	<section class="panel clash">
+		<h2>In your calendar that day</h2>
+		<ul class="member-list">
+			{#each ev.clash as c (c.uid + c.when)}
+				<li>
+					{c.title} <span class="muted small">({c.when})</span>
+					<form method="POST" action="?/ignoreClash" use:enhance class="inline-form"><input type="hidden" name="uid" value={c.uid} /><button class="btn ghost small">Not a clash</button></form>
+				</li>
+			{/each}
+		</ul>
+		<p class="hint">Only you can see this. It comes from the calendar link in your settings.</p>
+	</section>
+{/if}
+
 <section class="panel">
 	{#if ev.location}
 		<p class="meta"><span class="k">Where</span> {ev.location}</p>

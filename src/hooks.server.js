@@ -1,6 +1,7 @@
 import { redirect } from '@sveltejs/kit';
 import { COOKIE, passwordConfigured, readSession } from '#lib/server/auth.js';
 import { startScheduler } from '#lib/server/digest.js';
+import { startCalendarSync } from '#lib/server/calfeed.js';
 import { db, getPerson, touchSeen } from '#lib/server/db.js';
 import { apiError, authenticate } from '#lib/server/api.js';
 
@@ -10,6 +11,7 @@ const isAsset = (p) => p.startsWith('/_app/') || p.startsWith('/icon');
 const isJoin = (p) => p.startsWith('/join/') || p.startsWith('/s/') || p.startsWith('/login/link/') || p.startsWith('/unsub/');
 
 startScheduler();
+startCalendarSync();
 
 function withHeaders(res) {
 	res.headers.set('X-Robots-Tag', 'noindex, nofollow');

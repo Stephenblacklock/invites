@@ -4,6 +4,7 @@
 // Travel-time checks use a fake TfL/geocoder on :3199. Start the server with
 //   TFL_BASE=http://127.0.0.1:3199 GEOCODE_BASE=http://127.0.0.1:3199
 // and run this script with TRAVEL_TESTS=1 (without it those checks are skipped).
+// Calendar-link checks start a fake iCal server on :3198; run the server with CAL_ALLOW_PRIVATE=1 for them.
 const BASE = process.env.BASE ?? 'http://localhost:3100';
 
 
@@ -1392,6 +1393,79 @@ ok((await alice.req(evPath)).status === 404, 'deleted event is 404');
 	pg = await html(await bea.req('/'));
 	ok(!pg.includes('Later Alpha'), 'swiping it later still works');
 	ok((await bea.req('/api/swipe', { method: 'POST', json: { eventId: 999999, decision: 'later' } })).status === 404, 'snoozing a missing event is refused');
+}
+
+// ------------------------------------------------------------ calendar link: clashes
+{
+	const http = await import('node:http');
+	const html = async (r) => await r.text();
+	const compact = (iso) => iso.replace(/-/g, '');
+	const dClash = addDays(50), dHol = addDays(53), dPlain = addDays(60), dMine = addDays(51), dWeekly = addDays(70);
+	const ics = () => [
+		'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//test//EN',
+		'BEGIN:VEVENT', 'UID:dentist@test', `DTSTART;TZID=Europe/London:${compact(dClash)}T140000`, `DTEND;TZID=Europe/London:${compact(dClash)}T150000`, 'SUMMARY:Dentist', 'END:VEVENT',
+		'BEGIN:VEVENT', 'UID:hol@test', `DTSTART;VALUE=DATE:${compact(dHol)}`, `DTEND;VALUE=DATE:${compact(addDays(55))}`, 'SUMMARY:Holiday', 'END:VEVENT',
+		'BEGIN:VEVENT', 'UID:invites-77@localhost', `DTSTART;TZID=Europe/London:${compact(dMine)}T190000`, `DTEND;TZID=Europe/London:${compact(dMine)}T210000`, 'SUMMARY:From Invites feed', 'END:VEVENT',
+		'BEGIN:VEVENT', 'UID:cancelled@test', `DTSTART;TZID=Europe/London:${compact(dPlain)}T100000`, `DTEND;TZID=Europe/London:${compact(dPlain)}T110000`, 'STATUS:CANCELLED', 'SUMMARY:Cancelled', 'END:VEVENT',
+		'BEGIN:VEVENT', 'UID:free@test', `DTSTART;TZID=Europe/London:${compact(dPlain)}T120000`, `DTEND;TZID=Europe/London:${compact(dPlain)}T130000`, 'TRANSP:TRANSPARENT', 'SUMMARY:Marked free', 'END:VEVENT',
+		'BEGIN:VEVENT', 'UID:weekly@test', `DTSTART;TZID=Europe/London:${compact(addDays(63))}T180000`, `DTEND;TZID=Europe/London:${compact(addDays(63))}T190000`, 'RRULE:FREQ=WEEKLY;COUNT=3', 'SUMMARY:Five-a-side', 'END:VEVENT',
+		'END:VCALENDAR'
+	].join('\r\n');
+	const srv = http.createServer((req, res) => {
+		if (req.url === '/cal.ics') { res.writeHead(200, { 'content-type': 'text/calendar' }); res.end(ics()); }
+		else if (req.url === '/redir') { res.writeHead(302, { location: '/cal.ics' }); res.end(); }
+		else { res.writeHead(404); res.end('no'); }
+	});
+	await new Promise((r) => srv.listen(3198, '127.0.0.1', r));
+	const dee = new Client('10.0.18.1');
+	await signUp(dee, 'Dee');
+	const mk = async (title, day) => Number(loc(await alice.post('/events/new', { title, start_date: day })).split('/').pop());
+	const eClash = await mk('Clashy Gig', dClash), eHol = await mk('Holiday Gig', addDays(54)), ePlain = await mk('Plain Gig', dPlain), eMine = await mk('Own Feed Gig', dMine), eWeekly = await mk('Weekly Gig', addDays(70));
+
+	let st = await html(await dee.post('/settings?/calLink', { link: 'not a link' }));
+	ok(st.includes('doesn’t look like a link') || st.includes("doesn't look like a link") || st.includes('has to start with https'), 'a bad link is refused with a reason');
+	st = await html(await dee.post('/settings?/calLink', { link: 'http://127.0.0.1:3198/nothing' }));
+	ok(st.includes('404'), 'a link that errors is refused');
+	st = await html(await dee.post('/settings?/calLink', { link: 'http://127.0.0.1:3198/cal.ics' }));
+	ok(st.includes('Connected:'), 'a good calendar link connects');
+	const redir = await html(await dee.post('/settings?/calLink', { link: 'http://127.0.0.1:3198/redir' }));
+	ok(redir.includes('Connected:') || redir.includes('Disconnect'), 'redirects are followed');
+	const sp = await html(await dee.req('/settings'));
+	ok(!sp.includes('127.0.0.1:3198') && sp.includes('Disconnect'), 'the link is never shown back');
+	const row = (await import('better-sqlite3')).default;
+	const sdb = new row(process.env.DB_PATH ?? '/tmp/smokedata/invites.db', { readonly: true });
+	const stored = sdb.prepare("SELECT cal_url FROM person WHERE name = 'Dee'").get().cal_url;
+	ok(stored.startsWith('v1.') && !stored.includes('127.0.0.1'), 'the link is encrypted in the database');
+	sdb.close();
+
+	let deck = await html(await dee.req('/'));
+	ok(deck.includes('dentist@test'), 'a timed entry on the day shows as a clash on the deck');
+	ok(deck.includes('hol@test'), 'an all-day entry covers its days');
+		const weekly = await html(await dee.req('/events/' + eWeekly));
+	ok(weekly.includes('Five-a-side'), 'a recurring entry clashes on a later week');
+	const plain = await html(await dee.req('/events/' + ePlain));
+	ok(!plain.includes('In your calendar that day'), 'cancelled and marked-free entries are not clashes');
+	const mine = await html(await dee.req('/events/' + eMine));
+	ok(!mine.includes('In your calendar that day'), 'entries from our own calendar feed are ignored');
+	const pg = await html(await dee.req('/events/' + eClash));
+	ok(pg.includes('In your calendar that day') && pg.includes('Dentist') && pg.includes('14:00'), 'the event page lists the clash with its time');
+	ok(!(await html(await alice.req('/events/' + eClash))).includes('Dentist'), 'nobody else sees your calendar');
+	ok(!(await html(await alice.req('/'))).includes('dentist@test'), 'or your clash flags');
+
+	await dee.post('/events/' + eClash + '?/ignoreClash', { uid: 'dentist@test' });
+	ok(!(await html(await dee.req('/events/' + eClash))).includes('In your calendar that day'), '"Not a clash" hides it');
+	await dee.post('/settings?/calUnhide', {});
+	ok((await html(await dee.req('/events/' + eClash))).includes('Dentist'), 'and it can be brought back');
+	ok((await dee.post('/settings?/calRefresh', {})).status < 400, 'a manual refresh works');
+
+	await dee.post('/settings?/calRemove', {});
+	ok(!(await html(await dee.req('/events/' + eClash))).includes('Dentist') && !(await html(await dee.req('/settings'))).includes('Disconnect'), 'disconnecting deletes the busy times');
+
+	// the SSRF guard
+	const { privateAddr } = await import('../src/lib/server/netguard.js');
+	ok(['127.0.0.1', '10.1.2.3', '192.168.1.1', '172.16.0.5', '169.254.169.254', '100.64.0.1', '::1', 'fe80::1', 'fd00::1', '::ffff:10.0.0.1'].every(privateAddr), 'private and local addresses are blocked');
+	ok(!['8.8.8.8', '142.250.1.1', '2a00:1450::1'].some(privateAddr), 'public addresses are allowed');
+	srv.close();
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nAll checks passed');

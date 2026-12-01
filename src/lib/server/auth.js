@@ -141,3 +141,23 @@ export function setSessionCookie(event, pid, epoch = 0) {
 export function clearSessionCookie(event) {
 	event.cookies.delete(COOKIE, { path: '/' });
 }
+
+// ------------------------------------------------------------ small secrets at rest (AES-256-GCM, key from the same server secret)
+export function encryptText(text) {
+	const iv = crypto.randomBytes(12);
+	const c = crypto.createCipheriv('aes-256-gcm', key(), iv);
+	const enc = Buffer.concat([c.update(String(text), 'utf8'), c.final()]);
+	return `v1.${iv.toString('base64url')}.${enc.toString('base64url')}.${c.getAuthTag().toString('base64url')}`;
+}
+/** null if it can't be read (tampered, or the server secret changed). */
+export function decryptText(stored) {
+	try {
+		const [v, iv, enc, tag] = String(stored).split('.');
+		if (v !== 'v1') return null;
+		const d = crypto.createDecipheriv('aes-256-gcm', key(), Buffer.from(iv, 'base64url'));
+		d.setAuthTag(Buffer.from(tag, 'base64url'));
+		return Buffer.concat([d.update(Buffer.from(enc, 'base64url')), d.final()]).toString('utf8');
+	} catch {
+		return null;
+	}
+}
