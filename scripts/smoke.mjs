@@ -1468,5 +1468,20 @@ ok((await alice.req(evPath)).status === 404, 'deleted event is 404');
 	srv.close();
 }
 
+// ------------------------------------------------------------ list view on the swipe tab
+{
+	const html = async (r) => await r.text();
+	const lv = new Client('10.0.19.1');
+	await signUp(lv, 'Lex');
+	const lt = await html(await lv.req('/?view=list'));
+	ok(lt.includes('class="list-view"') && lt.includes('Later Alpha') && lt.includes('Later Bravo'), 'the list view shows every open event');
+	ok(lt.includes('view-toggle') && lt.includes('aria-pressed'), 'with a Cards / List switch');
+	ok(lt.indexOf('Dash One') < lt.indexOf('Later Alpha'), 'in date order');
+	ok(/class="month"/.test(lt), 'grouped by month');
+	ok(!(await html(await lv.req('/?view=cards'))).includes('class="list-view"'), 'cards stay the default');
+	const dflt = await html(await lv.req('/'));
+	ok(!dflt.includes('class="list-view"') && dflt.includes('class="deck"'), 'the deck is what you get without a choice');
+}
+
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nAll checks passed');
 process.exit(failed ? 1 : 0);

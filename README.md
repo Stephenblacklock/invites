@@ -18,7 +18,7 @@ Login is rate-limited (5 failed attempts per IP per 15 min, plus a global cap).
 **Joining.** On `/admin` make an invite link (one person, or a group chat of up to 50). They open it, type their name, then pick a password and
 optionally add an email. Links expire after 14 days. On a brand-new install the login page offers to create the first account, which becomes admin.
 
-**Calendar clashes.** In Settings a person can paste a private iCal link (Google's "secret address in iCal format", Outlook/iCloud equivalents). It is
+**List view.** The swipe tab has a Cards / List switch (remembered per device; `/?view=list` forces it). The list shows every open event by month with\nits flags, keen count, and ✕ / ✓ buttons that swipe it without opening the card.\n\n**Calendar clashes.** In Settings a person can paste a private iCal link (Google's "secret address in iCal format", Outlook/iCloud equivalents). It is
 fetched server-side (https only, private/local addresses blocked, 5 MB / 12 s caps), re-read about every 3 hours, and only busy blocks plus a short
 title are kept for the owner. The link is stored AES-256-GCM encrypted with a key derived from the server secret, so changing `INVITES_PASSWORD`
 or `SESSION_SECRET` means people reconnect. Single-day events that overlap show a "Clash" flag (day-level; events have no times yet) to that person only;

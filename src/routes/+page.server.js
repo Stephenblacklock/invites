@@ -6,6 +6,7 @@ export function load({ locals, url }) {
 	const events = attachClashes(locals.person.id, withTravel(locals.person.id, deckFor(locals.person.id, todayISO())));
 	warm(locals.person.id, events);
 	return {
+		view: url.searchParams.get('view') === 'list' ? 'list' : url.searchParams.get('view') === 'cards' ? 'cards' : null,
 		events,
 		welcome: {
 			joinLink: `${url.origin}/join/${getInviteToken(locals.person.id)}`,

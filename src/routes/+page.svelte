@@ -1,5 +1,5 @@
 <script>
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { INTEREST, bg, countdown, flags, fmtRange, hue, whenPill, dateText } from '#lib/format.js';
 	import Avatars from '#lib/components/Avatars.svelte';
 	import Welcome from '#lib/components/Welcome.svelte';
@@ -7,6 +7,27 @@
 	let { data } = $props();
 
 	let deck = $state(untrack(() => data.events));
+	// Cards (one at a time, swipe) or a list of everything open; remembered on this device, or forced with ?view=list
+	let view = $state(untrack(() => data.view ?? 'cards'));
+	onMount(() => {
+		if (data.view) return;
+		try {
+			if (localStorage.getItem('invites_view') === 'list') view = 'list';
+		} catch { /* storage blocked: stay on cards */ }
+	});
+	function setView(v) {
+		view = v;
+		try { localStorage.setItem('invites_view', v); } catch { /* ignore */ }
+	}
+	const byDate = $derived([...visible].sort((a, b) => a.start_date.localeCompare(b.start_date) || a.id - b.id));
+	const months = $derived(
+		byDate.reduce((acc, e) => {
+			const label = new Date(e.start_date + 'T12:00:00Z').toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+			(acc.at(-1)?.label === label ? acc.at(-1).items : (acc.push({ label, items: [] }), acc.at(-1).items)).push(e);
+			return acc;
+		}, [])
+	);
+
 	let history = $state([]);
 	let activeTag = $state(null);
 	let dx = $state(0);
@@ -52,31 +73,35 @@
 		toastTimer = setTimeout(() => (toast = null), 4500);
 	}
 
+	async function decide(ev, dir) {
+		deck = deck.filter((e) => e.id !== ev.id);
+		history = [...history, ev];
+		const ok = await send(ev.id, dir > 0 ? 'interested' : 'not_interested');
+		if (!ok) {
+			failure = "Couldn't save that swipe. Check your connection.";
+			deck = [ev, ...deck];
+			history = history.filter((h) => h.id !== ev.id);
+		} else {
+			failure = '';
+			if (dir > 0) {
+				// saved as "keen" (2) already; the sheet lets them dial it up or down
+				sheet = { event: ev, level: 2 };
+				clearTimeout(sheetTimer);
+				sheetTimer = setTimeout(() => (sheet = null), 8000);
+			}
+		}
+	}
+
 	function commit(dir) {
 		if (busy || !top) return;
 		busy = true;
 		leaving = dir;
 		const ev = top;
-		setTimeout(async () => {
-			deck = deck.filter((e) => e.id !== ev.id);
-			history = [...history, ev];
+		setTimeout(() => {
 			leaving = 0;
 			dx = 0;
 			busy = false;
-			const ok = await send(ev.id, dir > 0 ? 'interested' : 'not_interested');
-			if (!ok) {
-				failure = "Couldn't save that swipe. Check your connection.";
-				deck = [ev, ...deck];
-				history = history.filter((h) => h.id !== ev.id);
-			} else {
-				failure = '';
-				if (dir > 0) {
-					// saved as "keen" (2) already; the sheet lets them dial it up or down
-					sheet = { event: ev, level: 2 };
-					clearTimeout(sheetTimer);
-					sheetTimer = setTimeout(() => (sheet = null), 8000);
-				}
-			}
+			decide(ev, dir);
 		}, 220);
 	}
 
@@ -148,7 +173,7 @@
 	}
 
 	function key(e) {
-		if (e.target.closest('input, textarea, select')) return;
+		if (view === 'list' || e.target.closest('input, textarea, select')) return;
 		if (e.key === 'ArrowRight') commit(1);
 		else if (e.key === 'ArrowLeft') commit(-1);
 		else if (e.key === 'z' || e.key === 'Backspace') undo();
@@ -184,7 +209,42 @@
 	</div>
 {/if}
 
-{#if top}
+{#if deck.length}
+	<div class="view-toggle" role="group" aria-label="View">
+		<button class:on={view === 'cards'} aria-pressed={view === 'cards'} onclick={() => setView('cards')}>Cards</button>
+		<button class:on={view === 'list'} aria-pressed={view === 'list'} onclick={() => setView('list')}>List</button>
+	</div>
+{/if}
+
+{#if view === 'list' && deck.length}
+	<section class="list-view">
+		<p class="left muted small">{visible.length} to go{history.length ? ' · ' : ''}{#if history.length}<button class="linklike" onclick={undo}>Undo last</button>{/if}</p>
+		{#each months as m (m.label)}
+			<h2 class="month">{m.label}</h2>
+			<ul class="rows">
+				{#each m.items as e (e.id)}
+					<li class="row" style:--h={hue(e.title)}>
+						<a class="row-main" href="/events/{e.id}">
+							<span class="thumb" class:has-image={e.image} style:background-image={bg(e.image)} aria-hidden="true"></span>
+							<span class="row-text">
+								<strong>{e.title}</strong>
+								<span class="muted small">{dateText(e, data.today)}{e.location ? ' · ' + e.location.split(',')[0] : ''}</span>
+								{#if flags(e, data.today).length}
+									<span class="flags">{#each flags(e, data.today) as f, i (i)}<span class="flag" class:urgent={f.urgent} class:good={f.good}>{f.text}</span>{/each}</span>
+								{/if}
+								{#if e.interested.length}<span class="muted small">{e.interested.length} keen</span>{/if}
+							</span>
+						</a>
+						<span class="row-btns">
+							<button class="mini pass" onclick={() => decide(e, -1)} aria-label="Not interested in {e.title}">✕</button>
+							<button class="mini keen" onclick={() => decide(e, 1)} aria-label="Interested in {e.title}">✓</button>
+						</span>
+					</li>
+				{/each}
+			</ul>
+		{/each}
+	</section>
+{:else if top}
 	<p class="left muted small">{visible.length} to go</p>
 	<div class="deck">
 		{#if next}
