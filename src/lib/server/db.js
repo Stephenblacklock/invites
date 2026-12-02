@@ -490,6 +490,8 @@ export function listPeopleAdmin(today = todayISO()) {
 	);
 	const made = d.prepare('SELECT COUNT(*) AS n FROM event WHERE created_by = ?');
 	const rated = d.prepare('SELECT COUNT(*) AS n FROM event_review WHERE person_id = ?');
+	const pollVotes = d.prepare('SELECT COUNT(*) AS n FROM poll_vote WHERE person_id = ?');
+	const pollsMade = d.prepare('SELECT COUNT(*) AS n FROM poll WHERE created_by = ?');
 	const via = d.prepare(
 		`SELECT i.event_id, i.note, i.max_uses, sp.name AS sharer FROM invite_join j JOIN invite i ON i.id = j.invite_id
 		 LEFT JOIN person sp ON sp.id = i.shared_by WHERE j.person_id = ? LIMIT 1`
@@ -505,6 +507,8 @@ export function listPeopleAdmin(today = todayISO()) {
 			todo: todo.get(today, r.id, r.id).n,
 			events_made: made.get(r.id).n,
 			ratings: rated.get(r.id).n,
+			poll_votes: pollVotes.get(r.id).n,
+			polls_made: pollsMade.get(r.id).n,
 			joined_via: !v ? 'personal link' : v.event_id ? `share link${v.sharer ? ' from ' + v.sharer : ''}` : v.max_uses > 1 ? 'group invite' : 'one-off invite'
 		};
 	});

@@ -132,6 +132,22 @@ Notes:
 - **Main tags:** admin sets a short list of main tags (default gig, cinema, sport, food, trip, outdoors). The deck shows only those as filter chips, with the rest behind "More"; the event form offers them as quick picks. Other tags still work everywhere. `GET /api/v1/tags` (`list_tags`) lists main and other tags.
 - **Lock and held spots:** the organiser can lock an event (optional note): it disappears from the deck for anyone who has not swiped, stays visible on plans for people already in, and new "interested" swipes are refused (409) unless a spot is held for them. They can also hold spots (needs a spot limit): generic ("plus one") or for a named person on the app, who goes straight in when keen. Held spots come off the free count and never bump people already going. Managed from the Organiser panel on the event page; API `PATCH /events/{id}` accepts `locked`, `lock_note`, `reserved:[{person?,note?}]` and returns `locked`, `lock_note`, `held_spots`.
 
+## Club polls
+
+A club member starts a poll (Clubs, then the club, then Start a poll): a title, an optional closing date and two or more options
+(name, link, note, picture). The club is told, and anyone with an unanswered poll sees a banner on the swipe tab.
+
+- **Voting:** the poll's link `/p/<token>` shows the options as swipe cards: nope, keen, or love it, then a last card to add
+  an option of your own (three each; the poll's maker has no cap, polls hold 40). Votes are named and shown on the results page.
+- **Guests:** anyone with the link can vote without an account, giving just a name (kept in a cookie for that poll; names can't
+  match a club member or another guest). Guests see only a "votes recorded" card, which offers a sign-up that carries their
+  votes and suggestions across and adds them to the club (10 sign-ups per poll link). Up to 30 guests per poll. The maker can remove
+  guests, switch voting by link off, or get a new link. Guest rows are deleted 30 days after a poll closes.
+- **Results:** `/polls/<id>`, for club members. Ranked by yes votes, "love it" breaks ties, ties share a rank. Any member can
+  turn any option into an event (once per option): it joins the deck with no date yet, in the club, and people who said yes are told.
+- **Closing:** by the closing date (checked daily) or by hand; the club is told the winner. It can be reopened.
+- Admin people dashboard shows poll votes and polls made. Polls need a mail setup only for the emails; in-app they always work.
+
 ## Ideas for later
 
 - Notifications via the self-hosted ntfy server
@@ -150,6 +166,8 @@ Set `INVITES_API_TOKEN` to enable it. Send `Authorization: Bearer <token>`. The 
 | `update_event` | `PATCH /api/v1/events/{id}` (only events the API person created) |
 | `my_plans` | `GET /api/v1/plans` |
 | `list_clubs` | `GET /api/v1/clubs` (names, members; put an event in a club by name with `club`) |
+| `create_poll` | `POST /api/v1/polls` JSON `club`, `title`, `options[]` (`title`, `note`, `link`, `image_url`), optional `description`, `closes_at`. Returns `vote_link` to paste into a chat |
+| `list_polls` / `get_poll` | `GET /api/v1/polls?club=name`, `GET /api/v1/polls/{id}` (options ranked, who is keen, any event made) |
 | `preview_link` | `POST /api/v1/link-preview` (suggest event fields from a public page; nothing is saved) |
 
 `prices` is a list of `{label, amount (GBP), estimate}` rows, one per venue or ticket type; `price_min` / `price_max` still work

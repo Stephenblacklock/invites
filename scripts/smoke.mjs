@@ -1633,6 +1633,29 @@ ok((await alice.req(evPath)).status === 404, 'deleted event is 404');
 	await pat.post(`/polls/${poll2}?/delete`, {});
 	ok(!sdb.prepare('SELECT 1 FROM poll WHERE id = ?').get(poll2), 'the maker can delete a poll');
 	ok(!!sdb.prepare('SELECT 1 FROM event WHERE id = ?').get(evId), 'events made from a poll outlive it');
+	// admin dashboard and API
+	const adm = await html(await alice.req('/admin'));
+	ok(/\d+ poll votes?/.test(adm) && adm.includes('1 poll made'), 'the people dashboard counts poll votes and polls made');
+	const apiH = { authorization: 'Bearer api-token-for-smoke-tests-0123456789' };
+	const apiCall = (path, opts = {}) => fetch(BASE + path, { method: opts.method ?? 'GET', headers: { ...apiH, 'content-type': 'application/json' }, body: opts.body ? JSON.stringify(opts.body) : undefined });
+	const apiClubs = await (await apiCall('/api/v1/clubs')).json();
+	ok(Array.isArray(apiClubs.clubs), 'the clubs API still answers');
+	ok((await apiCall('/api/v1/polls', { method: 'POST', body: { club: 'No Such Club', title: 'x', options: [{ title: 'a' }, { title: 'b' }] } })).status === 400, 'the API refuses a poll in an unknown club');
+	ok((await apiCall('/api/v1/polls', { method: 'POST', body: { club: 'Movie Club', title: 'x', options: [{ title: 'only' }] } })).status === 400, 'or one with fewer than two options');
+	const notMember = await apiCall('/api/v1/polls', { method: 'POST', body: { club: 'Movie Club', title: 'API poll', options: [{ title: 'One' }, { title: 'Two' }] } });
+	ok(notMember.status === 400, 'the API user must belong to the club to start a poll in it');
+	const apiPerson = sdb.prepare(`SELECT id FROM person WHERE name = ?`).get(process.env.INVITES_API_PERSON ?? 'Stephen');
+	sdb.prepare('INSERT OR IGNORE INTO club_member (club_id, person_id) VALUES (?, ?)').run(clubId, apiPerson.id);
+	const made2 = await apiCall('/api/v1/polls', { method: 'POST', body: { club: 'movie club', title: 'API poll', closes_at: addDays(5), options: [{ title: 'One', note: 'first' }, { title: 'Two', link: 'https://example.com/two' }] } });
+	const mj = await made2.json();
+	ok(made2.status === 201 && mj.poll.options.length === 2 && /\/p\//.test(mj.poll.vote_link), 'the API can start a poll and returns the link to vote');
+	const got = await (await apiCall('/api/v1/polls/' + mj.poll.id)).json();
+	ok(got.poll.title === 'API poll' && got.poll.open === true, 'and read it back');
+	ok((await apiCall('/api/v1/polls?club=Movie%20Club')).status === 200 && (await (await apiCall('/api/v1/polls?club=Movie%20Club')).json()).count >= 2, 'polls can be listed by club');
+	ok((await apiCall('/api/v1/polls/99999')).status === 404, 'unknown polls are 404');
+	ok((await fetch(BASE + '/api/v1/polls')).status === 401, 'the polls API needs the token');
+	const oa = await (await fetch(BASE + '/api/v1/openapi.json')).json();
+	ok(!!oa.paths['/api/v1/polls']?.post && !!oa.paths['/api/v1/polls/{id}']?.get, 'the OpenAPI spec lists the poll endpoints');
 	sdb.close();
 }
 

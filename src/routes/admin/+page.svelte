@@ -116,6 +116,8 @@
 					<span class="stat">{p.no} no</span>
 					<span class="stat" class:todo={p.todo > 0}>{p.todo} to go</span>
 					{#if p.events_made}<span class="stat">{p.events_made} event{p.events_made === 1 ? '' : 's'} added</span>{/if}
+					{#if p.poll_votes}<span class="stat">{p.poll_votes} poll vote{p.poll_votes === 1 ? '' : 's'}</span>{/if}
+					{#if p.polls_made}<span class="stat">{p.polls_made} poll{p.polls_made === 1 ? '' : 's'} made</span>{/if}
 					{#if p.ratings}<span class="stat">{p.ratings} rating{p.ratings === 1 ? '' : 's'}</span>{/if}
 				</div>
 				{#if p.yes + p.no + p.todo > 0}

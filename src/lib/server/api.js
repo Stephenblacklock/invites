@@ -176,3 +176,35 @@ export function validateBody(body, { base, today, requireFuture }) {
 	const errors = { ...shape, ...r.errors };
 	return { ok: Object.keys(errors).length === 0, errors, values: r.values };
 }
+
+// ---------------------------------------------------------------- polls
+import { getPoll, isOpen, pollResults, pollsForClub } from './polls.js';
+export function shapePoll(poll, url, { detail = true } = {}) {
+	const base = {
+		id: poll.id,
+		title: poll.title,
+		description: poll.description,
+		club: poll.club_name,
+		open: isOpen(poll),
+		closes_at: poll.closes_at ?? null,
+		vote_link: poll.guests_on ? `${origin(url)}/p/${poll.guest_token}` : null,
+		url: `${origin(url)}/polls/${poll.id}`
+	};
+	if (!detail) return base;
+	return {
+		...base,
+		options: pollResults(poll.id).map((o) => ({
+			id: o.id,
+			rank: o.rank,
+			title: o.title,
+			note: o.note || null,
+			link: o.link,
+			yes: o.yesCount,
+			loved: o.loveCount,
+			not_keen: o.noCount,
+			keen_people: o.yes.map((w) => (w.guest ? `${w.name} (guest)` : w.name)),
+			event: o.event_id ? `${origin(url)}/events/${o.event_id}` : null
+		}))
+	};
+}
+export { getPoll, pollsForClub };

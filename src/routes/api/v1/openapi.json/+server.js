@@ -70,6 +70,7 @@ const input = {
 	media_link: { type: 'string', nullable: true, description: 'A YouTube video/playlist or Spotify track/album/playlist/artist link (e.g. a trailer for a film, a playlist for a gig). null clears it.' },
 	image_url: { type: 'string', nullable: true, description: 'Direct https link to a JPEG, PNG, WebP or GIF (max 8 MB). The server downloads and keeps its own copy as the event banner. On update, null removes the banner.' }
 };
+const poll = { type: 'object', properties: { id: { type: 'integer' }, title: { type: 'string' }, description: { type: 'string' }, club: { type: 'string' }, open: { type: 'boolean' }, closes_at: { type: 'string', nullable: true }, vote_link: { type: 'string', nullable: true }, url: { type: 'string' }, options: { type: 'array', items: { type: 'object', properties: { id: { type: 'integer' }, rank: { type: 'integer' }, title: { type: 'string' }, note: { type: 'string', nullable: true }, link: { type: 'string', nullable: true }, yes: { type: 'integer' }, loved: { type: 'integer' }, not_keen: { type: 'integer' }, keen_people: { type: 'array', items: { type: 'string' } }, event: { type: 'string', nullable: true } } } } } };
 const err = { description: 'Error', content: { 'application/json': { schema: { type: 'object', properties: { error: { type: 'string' }, details: { type: 'object' } } } } } };
 const ok = (schema, description = 'OK') => ({ description, content: { 'application/json': { schema } } });
 const idParam = { name: 'id', in: 'path', required: true, schema: { type: 'integer' } };
@@ -82,7 +83,7 @@ export function GET({ url }) {
 			title: 'Invites API',
 			version: '1.0.0',
 			description:
-				'Private API for the Invites friends-events app. Reads upcoming events and who is interested, and creates or edits events. It cannot swipe, join, comment or delete.'
+				'Private API for the Invites friends-events app. Reads upcoming events and who is interested, and creates or edits events, and starts and reads club polls. It cannot swipe, join, comment or delete.'
 		},
 		servers: [{ url: server }],
 		security: [{ bearer: [] }],
@@ -152,6 +153,34 @@ export function GET({ url }) {
 						200: ok({ type: 'object', properties: { source: { type: 'string' }, suggestion: { type: 'object', properties: { title: { type: 'string' }, description: { type: 'string' }, location: { type: 'string' }, start_date: { type: 'string' }, end_date: { type: 'string' }, price_min: { type: 'number' }, price_max: { type: 'number' }, image_url: { type: 'string' } } }, note: { type: 'string' } } }),
 						400: err, 401: err, 422: err, 429: err
 					}
+				}
+			},
+			'/api/v1/polls': {
+				get: {
+					operationId: 'list_polls',
+					summary: 'List club polls (optionally one club). Each has a vote_link anyone can open to vote without an account.',
+					parameters: [{ name: 'club', in: 'query', description: 'Club name or id', schema: { type: 'string' } }],
+					responses: { 200: ok({ type: 'object', properties: { count: { type: 'integer' }, polls: { type: 'array', items: poll } } }), 401: err, 404: err }
+				},
+				post: {
+					operationId: 'create_poll',
+					summary: 'Start a poll in a club the API user belongs to. People vote on swipe cards through vote_link; the club is notified. Share vote_link in the club chat.',
+					requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['club', 'title', 'options'], additionalProperties: false, properties: {
+						club: { type: 'string', description: 'Existing club name' },
+						title: { type: 'string' },
+						description: { type: 'string' },
+						closes_at: { type: 'string', description: 'YYYY-MM-DD, optional deadline' },
+						options: { type: 'array', minItems: 2, items: { type: 'object', required: ['title'], additionalProperties: false, properties: { title: { type: 'string' }, note: { type: 'string' }, link: { type: 'string' }, image_url: { type: 'string' } } } }
+					} } } } },
+					responses: { 201: ok({ type: 'object', properties: { poll: poll }, }, 'Created'), 400: err, 401: err }
+				}
+			},
+			'/api/v1/polls/{id}': {
+				get: {
+					operationId: 'get_poll',
+					summary: 'A poll with its options ranked by yes votes, who is keen on each, and any event made from an option',
+					parameters: [idParam],
+					responses: { 200: ok({ type: 'object', properties: { poll: poll } }), 401: err, 403: err, 404: err }
 				}
 			},
 			'/api/v1/plans': {
