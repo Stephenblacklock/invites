@@ -209,6 +209,10 @@
 	</div>
 {/if}
 
+{#each data.polls as p (p.id)}
+	<a class="poll-banner" href="/polls/{p.id}">Poll in {p.club_name}: {p.title}. Have your say</a>
+{/each}
+
 {#if deck.length}
 	<div class="view-toggle" role="group" aria-label="View">
 		<button class:on={view === 'cards'} aria-pressed={view === 'cards'} onclick={() => setView('cards')}>Cards</button>

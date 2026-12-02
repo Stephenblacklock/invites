@@ -1,4 +1,5 @@
 import { appOrigin, mailConfigured, sendMail } from './mail.js';
+import { runPollHousekeeping } from './polls.js';
 import { db, getMeta, queueReviewPrompts, setMeta, unsubToken } from './db.js';
 import { fmtDate } from '../format.js';
 
@@ -25,6 +26,7 @@ export async function runDaily({ force = false, now = new Date() } = {}) {
 	const t = londonNow(now);
 	if (!force && t.hour < 8) return 0;
 	queueReviewPrompts(t.date);
+	runPollHousekeeping(t.date);
 	let sent = 0;
 	for (const p of people('notify_daily', 'last_daily')) {
 		if (!force && p.last === t.date) continue;

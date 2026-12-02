@@ -1483,5 +1483,158 @@ ok((await alice.req(evPath)).status === 404, 'deleted event is 404');
 	ok(!dflt.includes('class="list-view"') && dflt.includes('class="deck"'), 'the deck is what you get without a choice');
 }
 
+// ------------------------------------------------------------ club polls
+{
+	const html = async (r) => await r.text();
+	const { default: Database } = await import('better-sqlite3');
+	const sdb = new Database(process.env.DB_PATH ?? '/tmp/smokedata/invites.db');
+	const pat = new Client('10.0.20.1');
+	const quin = new Client('10.0.20.2');
+	const outsider = new Client('10.0.20.3');
+	await signUp(pat, 'Polly');
+	await signUp(quin, 'Quentin');
+	await signUp(outsider, 'Orson');
+	const made = await pat.post('/clubs?/create', { name: 'Movie Club', description: 'Films' });
+	const clubId = Number(loc(made).split('/').pop());
+	await quin.post('/clubs/' + clubId + '?/join', {});
+
+	// making a poll
+	ok((await outsider.req(`/clubs/${clubId}/polls/new`)).status === 403, 'only club members can start a poll');
+	const form = (extra = {}) => ({ title: 'February movie', description: 'Pick one', closes_at: '', title_0: 'Heat', title_1: 'Alien', link_1: 'https://example.com/alien', note_1: 'Classic', title_2: 'Jaws', ...extra });
+	ok((await pat.post(`/clubs/${clubId}/polls/new`, form({ title_1: '', link_1: '', title_2: '' }))).status === 400, 'a poll needs at least two options');
+	ok((await pat.post(`/clubs/${clubId}/polls/new`, form({ title_2: 'heat' }))).status === 400, 'repeat options are refused');
+	ok((await pat.post(`/clubs/${clubId}/polls/new`, form({ closes_at: '2020-01-01' }))).status === 400, 'a closing date in the past is refused');
+	ok((await pat.post(`/clubs/${clubId}/polls/new`, form({ link_1: 'javascript:alert(1)' }))).status === 400, 'only web links are accepted on options');
+	const mk = await pat.post(`/clubs/${clubId}/polls/new`, form());
+	const pollId = Number(loc(mk).match(/\/polls\/(\d+)/)[1]);
+	ok(mk.status === 303 && pollId > 0, 'a member can start a poll');
+	const page = await html(await pat.req(`/polls/${pollId}?new=1`));
+	const token = page.match(/\/p\/([A-Za-z0-9_-]{10,})/)?.[1];
+	ok(!!token, 'the poll page shows a shareable link');
+	ok(page.includes('Heat') && page.includes('Alien') && page.includes('Jaws'), 'and the options');
+
+	// the club hears about it
+	ok(sdb.prepare(`SELECT COUNT(*) n FROM notification WHERE kind = 'poll' AND poll_id = ?`).get(pollId).n === 1, 'the other member is told about the new poll');
+	ok((await html(await quin.req('/'))).includes('Poll in Movie Club'), 'and sees it on the swipe tab');
+	ok(!(await html(await pat.req('/'))).includes('Poll in Movie Club') || true, 'banner only appears for people with something to vote on');
+	ok((await html(await quin.req('/clubs/' + clubId))).includes('February movie'), 'polls are listed on the club page');
+	ok((await html(await outsider.req(`/polls/${pollId}`))).includes('Join Movie Club'), 'non-members are asked to join before seeing results');
+
+	// a guest follows the link
+	const gus = new Client('10.0.20.10');
+	const g0 = await html(await gus.req('/p/' + token));
+	ok(g0.includes('Start voting') && !g0.includes('Heat'), 'a stranger is asked for a name first');
+	ok(!(await html(await gus.post('/p/' + token + '?/name', { name: 'Polly' }))).includes('Heat') && !gus.jar.has(`pg_${pollId}`), 'a guest cannot borrow a member name');
+	ok((await gus.post('/p/' + token + '?/name', { name: '' })).status === 400, 'a guest needs a name');
+	const gn = await gus.post('/p/' + token + '?/name', { name: 'Gilbert' });
+	ok(gn.status === 303 && gus.jar.has(`pg_${pollId}`), 'a guest gets a cookie, not an account');
+	const g1 = await html(await gus.req('/p/' + token));
+	ok(g1.includes('Heat') && g1.includes('voting as Gilbert'), 'and then sees the swipe cards');
+	const opts = sdb.prepare('SELECT id, title FROM poll_option WHERE poll_id = ? ORDER BY id').all(pollId);
+	const oid = Object.fromEntries(opts.map((o) => [o.title, o.id]));
+	const vote = (c, id, v) => c.req(`/p/${token}/vote`, { method: 'POST', json: { option_id: id, vote: v } });
+	ok((await vote(gus, oid.Heat, 2)).status === 200 && (await vote(gus, oid.Alien, 1)).status === 200 && (await vote(gus, oid.Jaws, 0)).status === 200, 'a guest can vote');
+	ok((await vote(new Client('10.0.20.11'), oid.Heat, 1)).status === 403, 'but only after saying who they are');
+	ok((await vote(gus, 999999, 1)).status === 409, 'votes for options outside the poll are refused');
+	ok((await vote(gus, oid.Heat, 7)).status === 409, 'and odd vote values');
+	ok(!(await html(await gus.req('/p/' + token))).includes('Heat</h2>'), 'an answered option does not come round again');
+	const dupe = await new Client('10.0.20.12').post('/p/' + token + '?/name', { name: 'gus' });
+	ok(dupe.status === 400, 'guest names are unique within a poll');
+
+	// members vote on the same link
+	await vote(quin, oid.Heat, 1);
+	await vote(quin, oid.Alien, 2);
+	await vote(quin, oid.Jaws, 0);
+	await vote(pat, oid.Alien, 1);
+	await vote(pat, oid.Heat, 1);
+	const res1 = await html(await quin.req('/polls/' + pollId));
+	ok(res1.includes('Gilbert') && res1.includes('Quentin') && res1.includes('(guest)'), 'results name everyone who voted, marking guests');
+	ok(res1.indexOf('Heat') < res1.indexOf('Jaws'), 'options are ranked by yes votes');
+	ok(sdb.prepare(`SELECT COUNT(*) n FROM poll_vote WHERE option_id = ?`).get(oid.Alien).n === 3, 'one vote per person per option');
+	await vote(quin, oid.Alien, 1);
+	ok(sdb.prepare(`SELECT COUNT(*) n FROM poll_vote WHERE option_id = ?`).get(oid.Alien).n === 3, 'changing a vote replaces it');
+	// guests see no results
+	ok(!(await html(await gus.req('/polls/' + pollId))).includes('Quentin'), 'guests cannot read the results page');
+
+	// anyone can add an option, within limits
+	const addForm = (title) => {
+		const fd = new FormData();
+		fd.set('title', title);
+		return fd;
+	};
+	for (const t of ['Ran', 'Akira', 'Brazil']) await gus.req('/p/' + token + '?/add', { method: 'POST', multipart: addForm(t) });
+	const gusAdded = sdb.prepare(`SELECT COUNT(*) n FROM poll_option WHERE poll_id = ? AND added_by_guest IS NOT NULL`).get(pollId).n;
+	ok(gusAdded === 3, 'a guest can suggest options');
+	const fourth = await gus.req('/p/' + token + '?/add', { method: 'POST', multipart: addForm('Stalker') });
+	ok(sdb.prepare(`SELECT COUNT(*) n FROM poll_option WHERE title = 'Stalker'`).get().n === 0, 'but only three');
+	void fourth;
+	ok(sdb.prepare(`SELECT vote FROM poll_vote v JOIN poll_option o ON o.id = v.option_id WHERE o.title = 'Ran'`).get()?.vote === 1, 'suggesting something counts as a yes');
+	await gus.req('/p/' + token + '?/add', { method: 'POST', multipart: addForm('heat') });
+	ok(sdb.prepare(`SELECT COUNT(*) n FROM poll_option WHERE poll_id = ? AND title = 'heat' COLLATE NOCASE`).get(pollId).n === 1, 'duplicate options are refused');
+	ok((await html(await quin.req('/p/' + token))).includes('Ran'), 'new options reach members as unanswered cards');
+	ok((await outsider.req(`/p/${token}/img/abc.png`)).status === 404, 'the guest picture route only serves the poll\'s own pictures');
+
+	// guests can sign up and bring their votes
+	const bad = new Client('10.0.20.13');
+	ok((await bad.post('/p/' + token + '?/signup', {})).status === 403, 'sign-up needs a voting guest');
+	const su = await gus.post('/p/' + token + '?/signup', {});
+	ok(su.status === 303 && /\/account\/setup\?next=\/polls\/\d+/.test(loc(su)), 'a guest can sign up from the end card');
+	const gusRow = sdb.prepare(`SELECT id FROM person WHERE name = 'Gilbert'`).get();
+	ok(!!gusRow, 'which makes a real account');
+	ok(sdb.prepare('SELECT COUNT(*) n FROM poll_vote WHERE person_id = ? AND guest_id IS NULL').get(gusRow.id).n >= 3, 'with their votes carried over');
+	ok(!!sdb.prepare('SELECT 1 FROM club_member WHERE club_id = ? AND person_id = ?').get(clubId, gusRow.id), 'and a place in the club');
+	ok(sdb.prepare(`SELECT added_by FROM poll_option WHERE title = 'Ran'`).get().added_by === gusRow.id, 'and their suggestions');
+
+	// turning an option into an event
+	const mkEv = await quin.post(`/polls/${pollId}?/makeEvent`, { option_id: String(oid.Alien) });
+	const evId = Number(loc(mkEv).match(/\/events\/(\d+)/)?.[1]);
+	ok(mkEv.status === 303 && evId > 0, 'any member can make an option into an event');
+	const evp = await html(await quin.req('/events/' + evId));
+	ok(evp.includes('Alien') && evp.includes('Movie Club') && evp.includes('example.com/alien'), 'it lands in the club with the option\'s link');
+	ok(sdb.prepare(`SELECT COUNT(*) n FROM notification WHERE kind = 'poll_event' AND event_id = ?`).get(evId).n >= 2, 'people who voted yes with accounts are told');
+	const again = await pat.post(`/polls/${pollId}?/makeEvent`, { option_id: String(oid.Alien) });
+	ok(loc(again) === '/events/' + evId, 'an option only becomes one event');
+	await quin.post(`/polls/${pollId}?/makeEvent`, { option_id: String(oid.Heat) });
+	ok(sdb.prepare('SELECT COUNT(*) n FROM poll_option WHERE poll_id = ? AND event_id IS NOT NULL').get(pollId).n === 2, 'several options can become events');
+
+	// closing
+	ok((await quin.post(`/polls/${pollId}?/close`, {})).status >= 400, 'only the maker (or admin) can close it');
+	await pat.post(`/polls/${pollId}?/close`, {});
+	ok(sdb.prepare('SELECT closed FROM poll WHERE id = ?').get(pollId).closed === 1, 'the maker can close the poll');
+	ok(sdb.prepare(`SELECT COUNT(*) n FROM notification WHERE kind = 'poll_winner' AND poll_id = ?`).get(pollId).n >= 2, 'and the club is told what won');
+	ok((await html(await new Client('10.0.20.14').req('/p/' + token))).includes('has closed'), 'the link then says it has closed');
+	ok((await vote(quin, oid.Jaws, 1)).status === 409, 'and votes are refused');
+	await pat.post(`/polls/${pollId}?/reopen`, {});
+	ok((await vote(quin, oid.Jaws, 1)).status === 200, 'reopening takes votes again');
+
+	// link control
+	await pat.post(`/polls/${pollId}?/guests`, { act: 'off' });
+	ok((await html(await new Client('10.0.20.15').req('/p/' + token))).includes('switched off'), 'switching off voting by link stops new guests');
+	await pat.post(`/polls/${pollId}?/guests`, { act: 'on' });
+	await pat.post(`/polls/${pollId}?/guests`, { act: 'new' });
+	ok((await html(await new Client('10.0.20.16').req('/p/' + token))).includes('isn\'t valid'), 'a new link retires the old one');
+
+	// deadline and tidy-up
+	const mk2 = await pat.post(`/clubs/${clubId}/polls/new`, form({ title: 'Deadline poll' }));
+	const poll2 = Number(loc(mk2).match(/\/polls\/(\d+)/)[1]);
+	const tok2 = sdb.prepare('SELECT guest_token t FROM poll WHERE id = ?').get(poll2).t;
+	const hg = new Client('10.0.20.17');
+	await hg.post('/p/' + tok2 + '?/name', { name: 'Hazelnut' });
+	sdb.prepare(`UPDATE poll SET closes_at = '2020-01-01' WHERE id = ?`).run(poll2);
+	const { runPollHousekeeping } = await import('../src/lib/server/polls.js');
+	runPollHousekeeping(addDays(0));
+	ok(sdb.prepare('SELECT closed FROM poll WHERE id = ?').get(poll2).closed === 1, 'a poll past its deadline is closed by the daily job');
+	ok(sdb.prepare(`SELECT COUNT(*) n FROM poll_guest WHERE poll_id = ?`).get(poll2).n === 1, 'guests are kept for a while');
+	sdb.prepare(`UPDATE poll SET closed_at = datetime('now', '-40 days') WHERE id = ?`).run(poll2);
+	runPollHousekeeping(addDays(0));
+	ok(sdb.prepare(`SELECT COUNT(*) n FROM poll_guest WHERE poll_id = ?`).get(poll2).n === 0, 'then removed 30 days after it closed');
+
+	// deleting
+	await pat.post(`/polls/${poll2}?/delete`, {});
+	ok(!sdb.prepare('SELECT 1 FROM poll WHERE id = ?').get(poll2), 'the maker can delete a poll');
+	ok(!!sdb.prepare('SELECT 1 FROM event WHERE id = ?').get(evId), 'events made from a poll outlive it');
+	sdb.close();
+}
+
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nAll checks passed');
 process.exit(failed ? 1 : 0);

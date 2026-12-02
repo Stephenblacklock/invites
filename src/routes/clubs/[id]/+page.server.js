@@ -1,4 +1,5 @@
 import { error, fail, redirect } from '@sveltejs/kit';
+import { pollsForClub } from '#lib/server/polls.js';
 import { deleteClub, eventsForClub, getClub, joinClub, leaveClub, todayISO, updateClub } from '#lib/server/db.js';
 
 function load1(params, locals) {
@@ -9,7 +10,7 @@ function load1(params, locals) {
 
 export function load({ params, locals }) {
 	const club = load1(params, locals);
-	return { club, events: eventsForClub(club.id, todayISO()), mine: club.created_by === locals.person.id };
+	return { club, polls: club.joined ? pollsForClub(club.id, locals.person.id) : [], events: eventsForClub(club.id, todayISO()), mine: club.created_by === locals.person.id };
 }
 
 export const actions = {

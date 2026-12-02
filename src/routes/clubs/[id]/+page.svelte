@@ -27,6 +27,23 @@
 	</ul>
 </section>
 
+{#if club.joined}
+	<h2 class="section-title">Polls</h2>
+	{#if data.polls.length}
+		<div class="list">
+			{#each data.polls as p (p.id)}
+				<a class="poll-link" href="/polls/{p.id}">
+					<span><strong>{p.title}</strong><br /><span class="small muted">{p.options} options · {p.open ? (p.closes_at ? `closes ${p.closes_at}` : 'open') : 'closed'}</span></span>
+					{#if p.open && p.unvoted}<span class="count-pill">{p.unvoted} to vote</span>{/if}
+				</a>
+			{/each}
+		</div>
+	{:else}
+		<p class="muted">No polls yet.</p>
+	{/if}
+	<p class="row-btns"><a class="btn" href="/clubs/{club.id}/polls/new">Start a poll</a></p>
+{/if}
+
 <h2 class="section-title">Upcoming events</h2>
 {#if data.events.length}
 	<div class="list">

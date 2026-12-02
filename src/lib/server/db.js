@@ -235,7 +235,58 @@ const MIGRATIONS = [
 		person_id INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE,
 		uid TEXT NOT NULL,
 		PRIMARY KEY (person_id, uid)
-	);`
+	);`,
+	// v23: club polls. Options are voted on by members and by guests (a name plus a cookie, no account).
+	`CREATE TABLE poll (
+		id INTEGER PRIMARY KEY,
+		club_id INTEGER NOT NULL REFERENCES club(id) ON DELETE CASCADE,
+		title TEXT NOT NULL,
+		description TEXT NOT NULL DEFAULT '',
+		created_by INTEGER REFERENCES person(id) ON DELETE SET NULL,
+		closes_at TEXT,
+		closed INTEGER NOT NULL DEFAULT 0,
+		closed_at TEXT,
+		guest_token TEXT NOT NULL UNIQUE,
+		guests_on INTEGER NOT NULL DEFAULT 1,
+		signups INTEGER NOT NULL DEFAULT 0,
+		created_at TEXT NOT NULL DEFAULT (datetime('now'))
+	);
+	CREATE INDEX poll_club ON poll (club_id);
+	CREATE TABLE poll_guest (
+		id INTEGER PRIMARY KEY,
+		poll_id INTEGER NOT NULL REFERENCES poll(id) ON DELETE CASCADE,
+		name TEXT NOT NULL COLLATE NOCASE,
+		token TEXT NOT NULL UNIQUE,
+		person_id INTEGER REFERENCES person(id) ON DELETE SET NULL,
+		created_at TEXT NOT NULL DEFAULT (datetime('now')),
+		UNIQUE (poll_id, name)
+	);
+	CREATE TABLE poll_option (
+		id INTEGER PRIMARY KEY,
+		poll_id INTEGER NOT NULL REFERENCES poll(id) ON DELETE CASCADE,
+		title TEXT NOT NULL,
+		note TEXT NOT NULL DEFAULT '',
+		link TEXT,
+		image TEXT,
+		added_by INTEGER REFERENCES person(id) ON DELETE SET NULL,
+		added_by_guest INTEGER REFERENCES poll_guest(id) ON DELETE SET NULL,
+		event_id INTEGER REFERENCES event(id) ON DELETE SET NULL,
+		position INTEGER NOT NULL DEFAULT 0,
+		created_at TEXT NOT NULL DEFAULT (datetime('now'))
+	);
+	CREATE INDEX poll_option_poll ON poll_option (poll_id);
+	CREATE TABLE poll_vote (
+		id INTEGER PRIMARY KEY,
+		option_id INTEGER NOT NULL REFERENCES poll_option(id) ON DELETE CASCADE,
+		person_id INTEGER REFERENCES person(id) ON DELETE CASCADE,
+		guest_id INTEGER REFERENCES poll_guest(id) ON DELETE CASCADE,
+		vote INTEGER NOT NULL CHECK (vote IN (0, 1, 2)),
+		created_at TEXT NOT NULL DEFAULT (datetime('now')),
+		CHECK ((person_id IS NULL) != (guest_id IS NULL))
+	);
+	CREATE UNIQUE INDEX poll_vote_person ON poll_vote (option_id, person_id) WHERE person_id IS NOT NULL;
+	CREATE UNIQUE INDEX poll_vote_guest ON poll_vote (option_id, guest_id) WHERE guest_id IS NOT NULL;
+	ALTER TABLE notification ADD COLUMN poll_id INTEGER;`
 ];
 
 let _db;
