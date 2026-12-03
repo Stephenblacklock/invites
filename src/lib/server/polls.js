@@ -101,7 +101,7 @@ export function unvotedCount(pollId, personId) {
 }
 
 // ---------------------------------------------------------------- options and votes
-/** Options with their named votes, ranked: most yes votes first, "loved it" breaks ties, equal scores share a rank. */
+/** Options with their named votes, ranked: most yes votes first, "very keen" votes break ties, equal scores share a rank. */
 export function pollResults(pollId) {
 	const d = db();
 	const opts = d
@@ -125,7 +125,7 @@ export function pollResults(pollId) {
 		const who = { name: v.name, guest: v.guest_id != null };
 		if (v.vote >= 1) o.yes.push(who);
 		else o.no.push(who);
-		if (v.vote === 2) o.love.push(who);
+		if (v.vote === 3) o.love.push(who);
 	}
 	const list = [...by.values()].map((o) => ({ ...o, yesCount: o.yes.length, loveCount: o.love.length, noCount: o.no.length }));
 	list.sort((a, b) => b.yesCount - a.yesCount || b.loveCount - a.loveCount || a.position - b.position || a.id - b.id);
@@ -163,7 +163,7 @@ export function totalOptions(pollId) {
 	return db().prepare('SELECT COUNT(*) AS n FROM poll_option WHERE poll_id = ?').get(pollId).n;
 }
 
-/** vote: 0 no, 1 yes, 2 loved it; null clears. Returns false when the option is not in this poll or the poll is closed. */
+/** vote: 0 no, 1-3 keen (3 = very keen, 2 is the default); null clears. Returns false when the option is not in this poll or the poll is closed. */
 export function castVote(poll, optionId, voter, vote) {
 	const d = db();
 	const opt = d.prepare('SELECT id FROM poll_option WHERE id = ? AND poll_id = ?').get(optionId, poll.id);
@@ -174,7 +174,7 @@ export function castVote(poll, optionId, voter, vote) {
 		d.prepare(`DELETE FROM poll_vote WHERE option_id = ? AND ${col} = ?`).run(optionId, id);
 		return true;
 	}
-	if (![0, 1, 2].includes(vote)) return false;
+	if (![0, 1, 2, 3].includes(vote)) return false;
 	const existing = d.prepare(`SELECT id FROM poll_vote WHERE option_id = ? AND ${col} = ?`).get(optionId, id);
 	if (existing) d.prepare('UPDATE poll_vote SET vote = ? WHERE id = ?').run(vote, existing.id);
 	else d.prepare(`INSERT INTO poll_vote (option_id, ${col}, vote) VALUES (?, ?, ?)`).run(optionId, id, vote);
@@ -200,7 +200,7 @@ export function addOption(poll, values, by) {
 	const pos = d.prepare('SELECT COALESCE(MAX(position), 0) + 1 AS n FROM poll_option WHERE poll_id = ?').get(poll.id).n;
 	const id = addOptionRow(poll.id, values, by, pos);
 	// putting something forward counts as being keen on it
-	castVote(poll, id, by, 1);
+	castVote(poll, id, by, 2);
 	return { id };
 }
 

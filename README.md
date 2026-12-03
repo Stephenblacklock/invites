@@ -137,13 +137,13 @@ Notes:
 A club member starts a poll (Clubs, then the club, then Start a poll): a title, an optional closing date and two or more options
 (name, link, note, picture). The club is told, and anyone with an unanswered poll sees a banner on the swipe tab.
 
-- **Voting:** the poll's link `/p/<token>` shows the options as swipe cards: nope, keen, or love it, then a last card to add
+- **Voting:** the poll's link `/p/<token>` shows the options as swipe cards: nope or keen (then the same "How keen?" 1 to 3 meter as the main deck), then a last card to add
   an option of your own (three each; the poll's maker has no cap, polls hold 40). Votes are named and shown on the results page.
 - **Guests:** anyone with the link can vote without an account, giving just a name (kept in a cookie for that poll; names can't
   match a club member or another guest). Guests see only a "votes recorded" card, which offers a sign-up that carries their
   votes and suggestions across and adds them to the club (10 sign-ups per poll link). Up to 30 guests per poll. The maker can remove
   guests, switch voting by link off, or get a new link. Guest rows are deleted 30 days after a poll closes.
-- **Results:** `/polls/<id>`, for club members. Ranked by yes votes, "love it" breaks ties, ties share a rank. Any member can
+- **Results:** `/polls/<id>`, for club members. Ranked by yes votes, "very keen" votes break ties, ties share a rank. Any member can
   turn any option into an event (once per option): it joins the deck with no date yet, in the club, and people who said yes are told.
 - **Closing:** by the closing date (checked daily) or by hand; the club is told the winner. It can be reopened.
 - Admin people dashboard shows poll votes and polls made. Polls need a mail setup only for the emails; in-app they always work.

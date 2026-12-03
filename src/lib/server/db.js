@@ -286,7 +286,23 @@ const MIGRATIONS = [
 	);
 	CREATE UNIQUE INDEX poll_vote_person ON poll_vote (option_id, person_id) WHERE person_id IS NOT NULL;
 	CREATE UNIQUE INDEX poll_vote_guest ON poll_vote (option_id, guest_id) WHERE guest_id IS NOT NULL;
-	ALTER TABLE notification ADD COLUMN poll_id INTEGER;`
+	ALTER TABLE notification ADD COLUMN poll_id INTEGER;`,
+	// v24: poll votes carry a keenness level like swipes do: 0 no, 1-3 keen (3 = very keen). Old 1 (yes) becomes 2, old 2 (love) becomes 3.
+	`CREATE TABLE poll_vote_new (
+		id INTEGER PRIMARY KEY,
+		option_id INTEGER NOT NULL REFERENCES poll_option(id) ON DELETE CASCADE,
+		person_id INTEGER REFERENCES person(id) ON DELETE CASCADE,
+		guest_id INTEGER REFERENCES poll_guest(id) ON DELETE CASCADE,
+		vote INTEGER NOT NULL CHECK (vote IN (0, 1, 2, 3)),
+		created_at TEXT NOT NULL DEFAULT (datetime('now')),
+		CHECK ((person_id IS NULL) != (guest_id IS NULL))
+	);
+	INSERT INTO poll_vote_new (id, option_id, person_id, guest_id, vote, created_at)
+		SELECT id, option_id, person_id, guest_id, CASE vote WHEN 2 THEN 3 WHEN 1 THEN 2 ELSE 0 END, created_at FROM poll_vote;
+	DROP TABLE poll_vote;
+	ALTER TABLE poll_vote_new RENAME TO poll_vote;
+	CREATE UNIQUE INDEX poll_vote_person ON poll_vote (option_id, person_id) WHERE person_id IS NOT NULL;
+	CREATE UNIQUE INDEX poll_vote_guest ON poll_vote (option_id, guest_id) WHERE guest_id IS NOT NULL;`
 ];
 
 let _db;

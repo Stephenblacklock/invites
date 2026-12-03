@@ -57,11 +57,11 @@
 						{#if o.note}<span class="small muted">{o.note}</span>{/if}
 						{#if o.link}<a class="small" href={o.link} target="_blank" rel="noopener noreferrer nofollow">Link</a>{/if}
 					</div>
-					<span class="count-pill">{o.yesCount}{o.loveCount ? ` · ♥ ${o.loveCount}` : ''}</span>
+					<span class="count-pill">{o.yesCount}{o.loveCount ? ` · ${o.loveCount} very keen` : ''}</span>
 				</div>
 				<div class="poll-bar" aria-hidden="true"><span style:width="{(o.yesCount / max) * 100}%"></span></div>
 				{#if o.yes.length}
-					<p class="small">{#each o.yes as w, i (i)}<span class="poll-who">{w.name}{#if o.love.some((l) => l.name === w.name && l.guest === w.guest)} ♥{/if}{w.guest ? ' (guest)' : ''}</span>{i < o.yes.length - 1 ? ', ' : ''}{/each}</p>
+					<p class="small">{#each o.yes as w, i (i)}<span class="poll-who">{w.name}{#if o.love.some((l) => l.name === w.name && l.guest === w.guest)} (very keen){/if}{w.guest ? ' (guest)' : ''}</span>{i < o.yes.length - 1 ? ', ' : ''}{/each}</p>
 				{/if}
 				{#if o.no.length}
 					<details class="small muted"><summary>{o.noCount} not keen</summary>{o.no.map((w) => w.name).join(', ')}</details>

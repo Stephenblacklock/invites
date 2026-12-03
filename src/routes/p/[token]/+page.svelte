@@ -1,7 +1,7 @@
 <script>
 	import { enhance } from '$app/forms';
 	import { untrack } from 'svelte';
-	import { hue } from '#lib/format.js';
+	import { INTEREST, hue } from '#lib/format.js';
 
 	let { data, form } = $props();
 
@@ -15,6 +15,7 @@
 	let startX = 0;
 	let history = $state([]);
 	let adding = $state(false);
+	let sheet = $state(null); // { option, level } right after saying keen
 
 	const top = $derived(queue[0]);
 	const total = $derived(data.mode === 'vote' ? data.total : 0);
@@ -61,11 +62,23 @@
 			leaving = 0;
 			dx = 0;
 			busy = false;
-			decide(o, vote);
+			decide(o, vote === 1 ? 2 : vote);
+			// saved as keen (2) already; the sheet lets them dial it up or down
+			if (vote === 1) sheet = { option: o, level: 2 };
 		}, 200);
 	}
 
+	async function setLevel(n) {
+		const o = sheet.option;
+		sheet = { option: o, level: n };
+		if ((await send(o.id, n)) !== true) failure = "Couldn't save how keen you are.";
+		setTimeout(() => {
+			if (sheet?.option.id === o.id) sheet = null;
+		}, 450);
+	}
+
 	async function undo() {
+		sheet = null;
 		if (busy || !history.length) return;
 		const o = history[history.length - 1];
 		history = history.slice(0, -1);
@@ -169,10 +182,6 @@
 					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
 					<span>Keen</span>
 				</button>
-				<button class="round love" aria-label="Love it" onclick={() => commit(2)}>
-					<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 017-2.6A4 4 0 0119 10c0 5.6-7 10-7 10z" /></svg>
-					<span>Love it</span>
-				</button>
 			</div>
 			{#if failure}<p class="error" role="alert">{failure}</p>{/if}
 		{:else if stage === 'add'}
@@ -221,5 +230,20 @@
 				{/if}
 			</div>
 		{/if}
+	{/if}
+	{#if sheet}
+		<div class="sheet" role="dialog" aria-label="How keen are you?">
+			<p class="sheet-title">You're in for <strong>{sheet.option.title}</strong>. How keen?</p>
+			<div class="interest-opts">
+				{#each INTEREST as o (o.level)}
+					<button class="interest-opt" class:on={sheet.level === o.level} onclick={() => setLevel(o.level)}>
+						<span class="meter" aria-hidden="true">{#each [1, 2, 3] as n (n)}<i class:on={n <= o.level}></i>{/each}</span>
+						{o.label}
+						<small>{o.hint}</small>
+					</button>
+				{/each}
+			</div>
+			<button class="linklike" onclick={() => (sheet = null)}>Skip</button>
+		</div>
 	{/if}
 </main>
